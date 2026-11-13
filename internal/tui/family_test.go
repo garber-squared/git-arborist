@@ -101,11 +101,13 @@ func TestFamilyViewFilters(t *testing.T) {
 	want := map[familyView][]string{
 		familyAll:     {"/r/wt/2611", "/r/wt/2613", "/r/wt/2700", "/r/wt/2439"},
 		familyParents: {"/r/wt/2611"},
+		familyNoSubs:  {"/r/wt/2611", "/r/wt/2439"},
+		familyAlone:   {"/r/wt/2439"},
 		familyBoth:    {"/r/wt/2611", "/r/wt/2613", "/r/wt/2700"},
 		familySubs:    {"/r/wt/2613", "/r/wt/2700"},
 	}
 	v := familyAll
-	for range 4 {
+	for range familyViews {
 		m.familyView = v
 		m.applyFilter()
 		if got := shown(); strings.Join(got, ",") != strings.Join(want[v], ",") {

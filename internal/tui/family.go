@@ -45,18 +45,26 @@ type familyView int
 const (
 	familyAll     familyView = iota
 	familyParents            // parent worktrees only
-	familyBoth               // parents and subs, no unrelated worktrees
+	familyNoSubs             // parents and stand-alone worktrees: everything but subs
+	familyBoth               // parents and subs, no stand-alone worktrees
 	familySubs               // sub-issue worktrees only
+	familyAlone              // stand-alone worktrees only: neither parent nor sub
+
+	familyViews = familyAlone + 1 // how many views m cycles through
 )
 
 func (v familyView) String() string {
 	switch v {
 	case familyParents:
 		return "masters"
+	case familyNoSubs:
+		return "masters + stand-alone"
 	case familyBoth:
 		return "masters + slaves"
 	case familySubs:
 		return "slaves"
+	case familyAlone:
+		return "stand-alone"
 	default:
 		return "all"
 	}
@@ -64,7 +72,7 @@ func (v familyView) String() string {
 
 // next is the view the m key cycles to.
 func (v familyView) next() familyView {
-	return (v + 1) % (familySubs + 1)
+	return (v + 1) % familyViews
 }
 
 // keeps reports whether a worktree with this role is shown in the view.
@@ -72,10 +80,14 @@ func (v familyView) keeps(r familyRole) bool {
 	switch v {
 	case familyParents:
 		return r == roleParent
+	case familyNoSubs:
+		return r != roleSub
 	case familyBoth:
 		return r != roleNone
 	case familySubs:
 		return r == roleSub
+	case familyAlone:
+		return r == roleNone
 	default:
 		return true
 	}

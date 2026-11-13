@@ -76,7 +76,7 @@ make dashboard
 | `I` | Open the branch's issue in browser |
 | `g` | Show detailed git status |
 | `f` | Show only worktrees that are active right now |
-| `m` | Cycle view (all / masters / masters + slaves / slaves) — see [Master and slave worktrees](#master-and-slave-worktrees) |
+| `m` | Cycle view (all / masters / masters + stand-alone / masters + slaves / slaves / stand-alone) — see [Master and slave worktrees](#master-and-slave-worktrees) |
 | `d` | Delete worktree (with confirmation) |
 | `s` | Cycle scope (all / root / submodules) |
 | `r` | Refresh all data |
@@ -170,8 +170,10 @@ master.
 |---|---|
 | all | every worktree (default) |
 | masters | masters only |
+| masters + stand-alone | masters and worktrees in neither role, hiding slaves |
 | masters + slaves | masters and slaves, hiding worktrees in neither role |
 | slaves | slaves only, including those whose master has no worktree here |
+| stand-alone | worktrees in neither role only |
 
 It combines with `f`: masters plus `f` shows the masters doing something right
 now. The header shows the view and how many tiles it hides.
