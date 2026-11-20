@@ -22,7 +22,7 @@ go-build:
 
 # Print the version the next build will carry. It lives in
 # internal/version/VERSION and is kept in step with master's commit count by
-# the githooks/ pre-push and post-merge hooks (see `make hooks`).
+# the githooks/ post-commit, post-merge and pre-push hooks (see `make hooks`).
 version:
 	@cat internal/version/VERSION
 

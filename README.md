@@ -489,7 +489,7 @@ arborist keeps all its settings in git config, under `arborist.*` keys.
 
 - **Dev ports:** `.worktree-ports` and `git config arborist.portBase 8080`. Check who is listening with `ss -ltnp`.
 - **Docker:** `docker compose up`, then `docker ps -aq --filter label=com.docker.compose.project.working_dir=$PWD`. This is how `d` finds the containers to remove.
-- **Git hooks:** `git config core.hooksPath githooks`. Read `githooks/pre-push` and `githooks/post-merge`.
+- **Git hooks:** `git config core.hooksPath githooks`. Read `githooks/post-commit`, `githooks/post-merge` and `githooks/pre-push`.
 
 - [ ] Name the four fields `pre-push` reads from stdin (`local_ref local_sha remote_ref remote_sha`) and what each one holds
 - [ ] Start a compose stack in a worktree, delete the worktree with `d`, and confirm the containers and the port entry are gone

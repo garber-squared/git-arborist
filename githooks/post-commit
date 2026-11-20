@@ -1,0 +1,24 @@
+#!/bin/sh
+# Stamp internal/version/VERSION into every commit made on master by amending
+# it, so master's tip always carries the right version and pre-push has
+# nothing to bump (a bump there means pushing twice). Amending keeps the
+# commit count, so no extra "Bump version" commit is needed. The amend runs
+# this hook again, which then finds the version already right and stops.
+# Rebases and cherry-picks run on a detached HEAD or with a sequencer in
+# progress, and are left alone.
+
+. "$(dirname "$0")/lib/version.sh"
+
+[ "$(git symbolic-ref --short -q HEAD)" = master ] || exit 0
+gitdir=$(git rev-parse --git-dir)
+for f in rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
+	[ -e "$gitdir/$f" ] && exit 0
+done
+
+ver=$(version_for "$(git rev-list --count HEAD)")
+[ "$(version_at HEAD)" = "$ver" ] && exit 0
+
+write_version "$ver"
+# Naming the file amends only it, leaving anything else staged untouched.
+git commit -q --amend --no-edit --no-verify -- "$VERSION_FILE"
+echo "post-commit: version set to $ver"
