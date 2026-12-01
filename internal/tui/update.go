@@ -1009,10 +1009,16 @@ func (m *Model) refreshPaneTargets() {
 		return
 	}
 
-	// Build path → target map
+	// Build path → target map. A split window puts several panes in the same
+	// worktree; show the focused one, not whichever tmux happened to list last.
 	pathToTarget := make(map[string]string)
+	pathActive := make(map[string]bool)
 	for _, p := range panes {
+		if _, ok := pathToTarget[p.Path]; ok && pathActive[p.Path] && !p.Active {
+			continue
+		}
 		pathToTarget[p.Path] = p.Target
+		pathActive[p.Path] = p.Active
 	}
 
 	for i, row := range m.allRows {

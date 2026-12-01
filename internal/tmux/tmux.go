@@ -78,6 +78,9 @@ func FindWindowByPath(path string) error {
 type PaneTarget struct {
 	Target string // e.g. "session:1.0"
 	Path   string
+	// Active reports whether this is the focused pane of its window, so a
+	// worktree whose window is split shows the pane the user is working in.
+	Active bool
 }
 
 // CurrentPane returns the id of the tmux pane running this process, or "" when
@@ -95,7 +98,7 @@ func CurrentPane() string {
 func ListPanes() ([]PaneTarget, error) {
 	self := CurrentPane()
 
-	cmd := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}")
+	cmd := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_active}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("tmux list-panes: %w", err)
@@ -103,14 +106,15 @@ func ListPanes() ([]PaneTarget, error) {
 
 	var panes []PaneTarget
 	for _, line := range splitLines(string(out)) {
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 {
+		// The path goes last: it is the only field that can contain a tab.
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 {
 			continue
 		}
 		if self != "" && parts[0] == self {
 			continue
 		}
-		panes = append(panes, PaneTarget{Target: parts[1], Path: normalizePath(parts[2])})
+		panes = append(panes, PaneTarget{Target: parts[2], Path: normalizePath(parts[3]), Active: parts[1] == "1"})
 	}
 	return panes, nil
 }
