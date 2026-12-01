@@ -144,18 +144,24 @@ func NewModel(repoRoot, focusPath string) Model {
 	ci := textinput.New()
 	ci.Prompt = "> "
 	histFile := filepath.Join(repoRoot, ".git", "arborist-history")
+	stateFile := filepath.Join(repoRoot, ".git", "arborist-state")
+	// Start in the view the last session quit in.
+	saved := loadState(stateFile)
 	return Model{
-		activity:  activity.NewTracker(),
-		create:    createState{input: ci},
-		repoRoot:  repoRoot,
-		stateFile: filepath.Join(repoRoot, ".git", "arborist-state"),
-		register:  register.Load(filepath.Join(repoRoot, ".git", "arborist-register.json")),
-		focusPath: focusPath,
-		input:     ti,
-		history:   loadHistory(histFile),
-		histSel:   -1,
-		histFile:  histFile,
-		selected:  make(map[string]bool),
+		scope:      saved.scope,
+		familyView: saved.familyView,
+		activeOnly: saved.activeOnly,
+		activity:   activity.NewTracker(),
+		create:     createState{input: ci},
+		repoRoot:   repoRoot,
+		stateFile:  stateFile,
+		register:   register.Load(filepath.Join(repoRoot, ".git", "arborist-register.json")),
+		focusPath:  focusPath,
+		input:      ti,
+		history:    loadHistory(histFile),
+		histSel:    -1,
+		histFile:   histFile,
+		selected:   make(map[string]bool),
 	}
 }
 

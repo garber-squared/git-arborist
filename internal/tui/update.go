@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -363,9 +362,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch {
 	case msg.String() == "q" || msg.String() == "ctrl+c":
-		if m.cursorIdx < len(m.rows) {
-			_ = os.WriteFile(m.stateFile, []byte(m.rows[m.cursorIdx].Worktree.Path), 0644)
-		}
+		m.saveState()
 		if m.watcher != nil {
 			m.watcher.Close()
 		}
@@ -870,8 +867,7 @@ func (m *Model) refreshAll() tea.Cmd {
 			}
 		}
 		if !matched {
-			if data, err := os.ReadFile(m.stateFile); err == nil {
-				saved := strings.TrimSpace(string(data))
+			if saved := loadState(m.stateFile).cursorPath; saved != "" {
 				for i, row := range m.rows {
 					if row.Worktree.Path == saved {
 						m.cursorIdx = i
