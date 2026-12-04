@@ -52,8 +52,8 @@ func keySections() []keySection {
 			{"g", "git status overlay (colored)"},
 			{"o", "open PR in browser"},
 			{"I", "open issue in browser"},
-			{"R", "send PR's AI review comments to pane"},
-			{"P", "send them to the parent's pane"},
+			{"R", "paste open AI review comments to agent"},
+			{"P", "sub's to parent agent / all subs'"},
 		}},
 		{"General", []keyBinding{
 			{"r", "refresh"},
