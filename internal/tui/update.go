@@ -178,6 +178,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case worktreeCreatedMsg:
 		return m, m.applyCreated(msg)
 
+	case reviewSentMsg:
+		return m, m.applyReviewSent(msg)
+
 	case watcher.FileChangedMsg:
 		m.recordChange(msg)
 	}
@@ -643,6 +646,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case msg.String() == "g":
 		m.openGitStatus()
+
+	case msg.String() == "R":
+		return m, m.sendReviewComments(false)
+
+	case msg.String() == "P":
+		return m, m.sendReviewComments(true)
 
 	case msg.String() == "c":
 		return m, m.openCreate(worktree.ModeWork)

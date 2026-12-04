@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // JumpToWindow switches tmux focus to the given session and window.
@@ -157,6 +158,25 @@ func SendText(target, text string) error {
 	if err := exec.Command("tmux", "send-keys", "-t", target, "-l", "--", text).Run(); err != nil {
 		return err
 	}
+	return exec.Command("tmux", "send-keys", "-t", target, "Enter").Run()
+}
+
+// PasteText puts multi-line text into a pane as one paste and submits it.
+// send-keys would turn every newline into Enter, so an agent would receive the
+// first line on its own; a bracketed paste (-p, when the program asked for
+// it) arrives whole. The pause lets the program finish taking the paste
+// before Enter, which it would otherwise fold into it.
+func PasteText(target, text string) error {
+	const buf = "arborist-paste"
+	load := exec.Command("tmux", "load-buffer", "-b", buf, "-")
+	load.Stdin = strings.NewReader(text)
+	if err := load.Run(); err != nil {
+		return err
+	}
+	if err := exec.Command("tmux", "paste-buffer", "-p", "-d", "-b", buf, "-t", target).Run(); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
 	return exec.Command("tmux", "send-keys", "-t", target, "Enter").Run()
 }
 
