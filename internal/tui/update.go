@@ -15,6 +15,7 @@ import (
 	"github.com/garber-squared/git-arborist/internal/port"
 	"github.com/garber-squared/git-arborist/internal/pr"
 	"github.com/garber-squared/git-arborist/internal/register"
+	"github.com/garber-squared/git-arborist/internal/review"
 	"github.com/garber-squared/git-arborist/internal/selfupdate"
 	"github.com/garber-squared/git-arborist/internal/tmux"
 	"github.com/garber-squared/git-arborist/internal/watcher"
@@ -124,6 +125,8 @@ func (m *Model) Init() tea.Cmd {
 		agentTickCmd(),
 		paneTickCmd(),
 		flashTickCmd(),
+		m.scheduleCopilotTick(),
+		briefTickCmd(),
 		selfUpdateCmd(),
 	)
 }
@@ -145,7 +148,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.refreshAll()
 
 	case prFetchedMsg:
-		m.applyPR(msg.wt, msg.pr, msg.parent, msg.parentOK)
+		return m, m.applyPR(msg.wt, msg.pr, msg.parent, msg.parentOK)
+
+	case copilotTickMsg:
+		return m, tea.Batch(m.pollAllCopilot(), m.scheduleCopilotTick())
+
+	case copilotPolledMsg:
+		return m, m.applyCopilot(msg)
+
+	case briefTickMsg:
+		return m, tea.Batch(m.fetchBriefs(true), briefTickCmd())
+
+	case briefFetchedMsg:
+		m.applyBrief(msg)
 
 	case selfUpdatedMsg:
 		if msg.err != nil {
@@ -156,7 +171,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case agentTickMsg:
 		m.refreshAgents()
-		return m, agentTickCmd()
+		// An agent that just left its pane hands the tile to the brief.
+		return m, tea.Batch(m.fetchBriefs(false), agentTickCmd())
 
 	case paneTickMsg:
 		m.refreshPaneContent()
@@ -431,19 +447,27 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case msg.String() == "f":
 		m.activeOnly = !m.activeOnly
 		m.applyFilter()
+		m.saveState()
 		if m.activeOnly {
 			m.message = fmt.Sprintf("Active only: showing %d of %d worktrees", len(m.rows), len(m.allRows))
 		} else {
 			m.message = "Showing all worktrees"
 		}
 
+	case msg.String() == "w":
+		return m, m.toggleCopilotWatch(false)
+
+	case msg.String() == "W":
+		return m, m.toggleCopilotWatch(true)
+
 	case msg.String() == "m":
-		m.familyView = m.familyView.next()
+		m.cycleFamilyView()
 		m.applyFilter()
+		m.saveState()
 		if m.familyView == familyAll {
 			m.message = "Showing all worktrees"
 		} else {
-			m.message = fmt.Sprintf("Showing %s: %d of %d worktrees", m.familyView, len(m.rows), len(m.allRows))
+			m.message = fmt.Sprintf("Showing %s: %d of %d worktrees", m.familyViewLabel(), len(m.rows), len(m.allRows))
 		}
 
 	case msg.String() == "s":
@@ -470,6 +494,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.ensureCursorVisible()
+		m.saveState()
 		m.message = fmt.Sprintf("Scope: %s", m.scope)
 		return m, cmd
 
@@ -793,9 +818,15 @@ func (m *Model) refreshAll() tea.Cmd {
 	// badges until the background lookups return.
 	prevPR := make(map[string]*pr.PullRequest, len(m.allRows))
 	prevParent := make(map[string]int, len(m.allRows))
+	prevCopilot := make(map[string]*review.CopilotStatus, len(m.allRows))
+	prevRow := make(map[string]Row, len(m.allRows))
 	for _, row := range m.allRows {
+		prevRow[row.Worktree.Path] = row
 		if row.PR != nil {
 			prevPR[row.Worktree.Path] = row.PR
+		}
+		if row.Copilot != nil {
+			prevCopilot[row.Worktree.Path] = row.Copilot
 		}
 		if row.ParentIssue != 0 {
 			prevParent[row.Worktree.Path] = row.ParentIssue
@@ -825,7 +856,11 @@ func (m *Model) refreshAll() tea.Cmd {
 				AgentState:  agent.ReadState(wt.Path),
 				PR:          prevPR[wt.Path],
 				ParentIssue: prevParent[wt.Path],
+				Copilot:     prevCopilot[wt.Path],
 				Port:        ports[wt.RepoRoot].Port(wt.Path),
+				PRChecked:   prevRow[wt.Path].PRChecked,
+				Brief:       prevRow[wt.Path].Brief,
+				BriefErr:    prevRow[wt.Path].BriefErr,
 			}
 		}(i, wt)
 	}
@@ -926,7 +961,10 @@ func (m *Model) refreshAll() tea.Cmd {
 // means the branch is done: its tmux window, containers, and worktree are
 // torn down and the tile removed. A PR closed without merging is left alone —
 // the work usually still lives on the branch.
-func (m *Model) applyPR(wt worktree.Worktree, p *pr.PullRequest, parent int, parentOK bool) {
+//
+// An open PR whose Copilot review has not been polled yet (or whose PR number
+// changed) is polled now rather than at the next 60s tick.
+func (m *Model) applyPR(wt worktree.Worktree, p *pr.PullRequest, parent int, parentOK bool) tea.Cmd {
 	if p != nil && p.State == "MERGED" {
 		var st *agent.State
 		for i := range m.allRows {
@@ -947,18 +985,30 @@ func (m *Model) applyPR(wt worktree.Worktree, p *pr.PullRequest, parent int, par
 		m.register.RecordClose(wt.Path, wt.Branch, register.ReasonMerged)
 		_ = m.register.Save()
 		m.removeRowByPath(wt.Path)
-		return
+		return nil
 	}
 	for i := range m.allRows {
-		if m.allRows[i].Worktree.Path == wt.Path {
-			m.allRows[i].PR = p
+		row := &m.allRows[i]
+		if row.Worktree.Path == wt.Path {
+			if row.PR == nil || p == nil || row.PR.Number != p.Number {
+				row.Copilot = nil
+			}
+			row.PR = p
+			row.PRChecked = true
 			if parentOK {
-				m.allRows[i].ParentIssue = parent
+				row.ParentIssue = parent
 			}
 			m.applyFilter()
-			return
+			// The first lookup, or a PR that opened or went away, changes
+			// what the brief describes.
+			cmds := []tea.Cmd{m.fetchBriefs(false)}
+			if m.copilotWatch[row.Worktree.Path] && row.Copilot == nil && prOpen(*row) {
+				cmds = append(cmds, pollCopilotCmd(row.Worktree.Path, p.Number))
+			}
+			return tea.Batch(cmds...)
 		}
 	}
+	return nil
 }
 
 // removeRowByPath drops the tile for the given worktree path and keeps the
@@ -968,6 +1018,7 @@ func (m *Model) removeRowByPath(path string) {
 		if m.allRows[i].Worktree.Path == path {
 			m.allRows = append(m.allRows[:i], m.allRows[i+1:]...)
 			delete(m.selected, path)
+			m.unwatchCopilot(path)
 			m.activity.Forget(path)
 			m.applyFilter()
 			return

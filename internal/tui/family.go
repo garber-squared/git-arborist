@@ -39,11 +39,13 @@ type familyInfo struct {
 
 // familyView limits the grid to one side of the parent/sub-issue split (m).
 // It filters on the role alone, so a sub whose parent has no worktree here
-// still counts as a sub.
+// still counts as a sub. The exception is familyFocus, which shows one family:
+// the parent worktree in Model.familyRoot and its subs.
 type familyView int
 
 const (
 	familyAll     familyView = iota
+	familyFocus              // one parent and its subs (Model.familyRoot)
 	familyParents            // parent worktrees only
 	familyNoSubs             // parents and stand-alone worktrees: everything but subs
 	familyBoth               // parents and subs, no stand-alone worktrees
@@ -55,6 +57,8 @@ const (
 
 func (v familyView) String() string {
 	switch v {
+	case familyFocus:
+		return "family"
 	case familyParents:
 		return "masters"
 	case familyNoSubs:
@@ -75,7 +79,9 @@ func (v familyView) next() familyView {
 	return (v + 1) % familyViews
 }
 
-// keeps reports whether a worktree with this role is shown in the view.
+// keeps reports whether a worktree with this role is shown in the view. It
+// does not decide familyFocus, which depends on the worktree, not its role:
+// see Model.familyKeeps.
 func (v familyView) keeps(r familyRole) bool {
 	switch v {
 	case familyParents:
@@ -98,6 +104,58 @@ func (v familyView) keeps(r familyRole) bool {
 // parent's worktree is here.
 func (f familyInfo) grouped() bool {
 	return f.Role == roleParent || f.ParentPath != ""
+}
+
+// familyKeeps reports whether the worktree at path is shown in the current
+// family view.
+func (m *Model) familyKeeps(path string) bool {
+	if m.familyView == familyFocus {
+		return path == m.familyRoot || m.family[path].ParentPath == m.familyRoot
+	}
+	return m.familyView.keeps(m.family[path].Role)
+}
+
+// familyRootOf is the parent worktree of the family the worktree at path
+// belongs to — itself for a parent, its parent for a sub whose parent has a
+// worktree here — or "" when it is in no family on the dashboard.
+func (m *Model) familyRootOf(path string) string {
+	switch f := m.family[path]; f.Role {
+	case roleParent:
+		return path
+	case roleSub:
+		return f.ParentPath
+	}
+	return ""
+}
+
+// cycleFamilyView moves to the next view m cycles through. The single-family
+// view is anchored on the focused worktree's family when it is entered, and
+// skipped when the focused worktree belongs to no family here.
+func (m *Model) cycleFamilyView() {
+	m.familyView = m.familyView.next()
+	m.familyRoot = ""
+	if m.familyView != familyFocus {
+		return
+	}
+	if root := m.familyRootOf(m.focusedPath()); root != "" {
+		m.familyRoot = root
+		return
+	}
+	m.familyView = m.familyView.next()
+}
+
+// familyViewLabel names the current family view for the title and status
+// line; the single-family view says which family.
+func (m *Model) familyViewLabel() string {
+	if m.familyView == familyFocus {
+		if row, ok := m.rowByPath(m.familyRoot); ok {
+			if n := rowIssue(row); n != 0 {
+				return fmt.Sprintf("family #%d", n)
+			}
+			return "family of " + row.Worktree.Branch
+		}
+	}
+	return m.familyView.String()
 }
 
 // rowIssue is the issue a worktree's branch was created for, 0 when none.

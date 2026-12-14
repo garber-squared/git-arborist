@@ -100,22 +100,77 @@ func TestFamilyViewFilters(t *testing.T) {
 	}
 	want := map[familyView][]string{
 		familyAll:     {"/r/wt/2611", "/r/wt/2613", "/r/wt/2700", "/r/wt/2439"},
+		familyFocus:   {"/r/wt/2611", "/r/wt/2613"}, // cursor is on 2611
 		familyParents: {"/r/wt/2611"},
 		familyNoSubs:  {"/r/wt/2611", "/r/wt/2439"},
 		familyAlone:   {"/r/wt/2439"},
 		familyBoth:    {"/r/wt/2611", "/r/wt/2613", "/r/wt/2700"},
 		familySubs:    {"/r/wt/2613", "/r/wt/2700"},
 	}
-	v := familyAll
+	m.applyFilter()
 	for range familyViews {
-		m.familyView = v
-		m.applyFilter()
+		v := m.familyView
 		if got := shown(); strings.Join(got, ",") != strings.Join(want[v], ",") {
 			t.Errorf("%s: got %v, want %v", v, got, want[v])
 		}
-		v = v.next()
+		m.cursorIdx = 0
+		m.cycleFamilyView()
+		m.applyFilter()
 	}
-	if v != familyAll {
-		t.Errorf("cycle did not return to all, got %s", v)
+	if m.familyView != familyAll {
+		t.Errorf("cycle did not return to all, got %s", m.familyView)
+	}
+}
+
+func TestFamilyFocusView(t *testing.T) {
+	m := Model{activity: activity.NewTracker(), allRows: []Row{
+		famRow("/r", "/r/wt/2611", "2611-db", 0),
+		famRow("/r", "/r/wt/2613", "2613-r1", 2611),
+		famRow("/r", "/r/wt/2614", "2614-r2", 2611),
+		famRow("/r", "/r/wt/2800", "2800-other", 0),
+		famRow("/r", "/r/wt/2801", "2801-sub", 2800),
+		famRow("/r", "/r/wt/2439", "2439-harden", 0),
+	}}
+	shown := func() string {
+		var paths []string
+		for _, r := range m.rows {
+			paths = append(paths, r.Worktree.Path)
+		}
+		return strings.Join(paths, ",")
+	}
+	m.applyFilter()
+
+	// Focused on a sub: its parent's family is shown, the cursor stays put.
+	m.cursorIdx = 2
+	m.cycleFamilyView()
+	m.applyFilter()
+	if m.familyView != familyFocus || m.familyRoot != "/r/wt/2611" {
+		t.Fatalf("got view %s root %q", m.familyView, m.familyRoot)
+	}
+	if got := shown(); got != "/r/wt/2611,/r/wt/2613,/r/wt/2614" {
+		t.Errorf("shown %s", got)
+	}
+	if m.focusedPath() != "/r/wt/2614" {
+		t.Errorf("cursor moved to %s", m.focusedPath())
+	}
+	if got := m.familyViewLabel(); got != "family #2611" {
+		t.Errorf("label %q", got)
+	}
+
+	// Focused on a stand-alone worktree: the family view is skipped.
+	m.familyView, m.familyRoot = familyAll, ""
+	m.applyFilter()
+	m.cursorIdx = 5
+	m.cycleFamilyView()
+	if m.familyView != familyParents {
+		t.Errorf("stand-alone focus: got %s, want masters", m.familyView)
+	}
+
+	// The parent worktree goes away: back to all.
+	m.familyView, m.familyRoot = familyFocus, "/r/wt/2800"
+	m.allRows = m.allRows[:3]
+	m.applyFilter()
+	if m.familyView != familyAll {
+		t.Errorf("parent removed: got %s, want all", m.familyView)
 	}
 }

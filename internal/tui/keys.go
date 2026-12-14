@@ -4,61 +4,73 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/garber-squared/git-arborist/internal/review"
 )
 
 // keyBinding is one row of the `?` overlay.
 type keyBinding struct {
 	key, desc string
+	// sample, when set, is drawn in place of key: a legend row shows the
+	// indicator as it appears on a tile. key is its plain text.
+	sample string
 }
 
 // keySection groups related bindings under a heading in the overlay.
 type keySection struct {
 	title    string
 	bindings []keyBinding
+	// legend sections explain tile indicators rather than keys, and size their
+	// own first column so a long sample does not widen every section's.
+	legend bool
 }
 
 // keySections is the keybinding reference shown by `?` — the only place the
 // keys are listed, so every new key belongs here.
 func keySections() []keySection {
 	return []keySection{
-		{"Navigation", []keyBinding{
-			{"←/→", "previous / next tile"},
-			{"↑/↓", "tile above / below (grid)"},
-			{"h", "expand tile"},
-			{"l / esc", "collapse expanded tile"},
-			{"s", "scope: all / root / submodules"},
-			{"f", "show active worktrees only"},
-			{"m", "cycle view: all / masters / slaves / mixes"},
+		{title: "Navigation", bindings: []keyBinding{
+			{key: "←/→", desc: "previous / next tile"},
+			{key: "↑/↓", desc: "tile above / below (grid)"},
+			{key: "h", desc: "expand tile"},
+			{key: "l / esc", desc: "collapse expanded tile"},
+			{key: "s", desc: "scope: all / root / submodules"},
+			{key: "f", desc: "show active worktrees only"},
+			{key: "m", desc: "cycle view: all / family / masters / slaves"},
 		}},
-		{"Selection", []keyBinding{
-			{"space", "mark / unmark tile"},
-			{"a", "mark all / none"},
-			{"esc", "clear marks"},
+		{title: "Selection", bindings: []keyBinding{
+			{key: "space", desc: "mark / unmark tile"},
+			{key: "a", desc: "mark all / none"},
+			{key: "esc", desc: "clear marks"},
 		}},
-		{"Panes", []keyBinding{
-			{"enter", "jump to tmux pane"},
-			{"j / k", "send Down / Up to pane"},
-			{"e", "send Enter to pane"},
-			{"t", "send Tab+Enter to pane"},
-			{"i", "type text into pane(s)"},
-			{"n", "open pane for worktree"},
-			{"N", "open panes for all worktrees"},
+		{title: "Panes", bindings: []keyBinding{
+			{key: "enter", desc: "jump to tmux pane"},
+			{key: "j / k", desc: "send Down / Up to pane"},
+			{key: "e", desc: "send Enter to pane"},
+			{key: "t", desc: "send Tab+Enter to pane"},
+			{key: "i", desc: "type text into pane(s)"},
+			{key: "n", desc: "open pane for worktree"},
+			{key: "N", desc: "open panes for all worktrees"},
 		}},
-		{"Worktrees", []keyBinding{
-			{"c", "new worktree"},
-			{"C", "new worktree (watch mode)"},
-			{"d", "delete worktree (d to confirm)"},
-			{"D", "force-delete a dirty worktree"},
-			{"g", "git status overlay (colored)"},
-			{"o", "open PR in browser"},
-			{"I", "open issue in browser"},
-			{"R", "paste open AI review comments to agent"},
-			{"P", "sub's to parent agent / all subs'"},
+		{title: "Worktrees", bindings: []keyBinding{
+			{key: "c", desc: "new worktree"},
+			{key: "C", desc: "new worktree (watch mode)"},
+			{key: "d", desc: "delete worktree (d to confirm)"},
+			{key: "D", desc: "force-delete a dirty worktree"},
+			{key: "g", desc: "git status overlay (colored)"},
+			{key: "o", desc: "open PR in browser"},
+			{key: "I", desc: "open issue in browser"},
+			{key: "R", desc: "paste open AI review comments to agent"},
+			{key: "P", desc: "sub's to parent agent / all subs'"},
+			{key: "w", desc: "Copilot monitor on / off (marked)"},
+			{key: "W", desc: "same, and send new comments on (R / P)"},
 		}},
-		{"General", []keyBinding{
-			{"r", "refresh"},
-			{"?", "toggle this help"},
-			{"q", "quit (also ctrl+c)"},
+		{title: "Copilot monitor (w)", bindings: copilotLegend(), legend: true},
+		{title: "General", bindings: []keyBinding{
+			{key: "r", desc: "refresh"},
+			{key: "?", desc: "toggle this help"},
+			{key: "q", desc: "quit (also ctrl+c)"},
 		}},
 	}
 }
@@ -83,9 +95,19 @@ func (m *Model) renderTitle(title string) string {
 
 // renderSection renders one section as a heading over aligned key/desc rows.
 func renderSection(s keySection, keyW int) string {
+	if s.legend {
+		keyW = 0
+		for _, kb := range s.bindings {
+			keyW = max(keyW, lipgloss.Width(kb.key))
+		}
+	}
 	lines := []string{styleKeysHeading.Render(s.title)}
 	for _, kb := range s.bindings {
-		key := styleKeysKey.Render(kb.key + strings.Repeat(" ", keyW-lipgloss.Width(kb.key)))
+		pad := strings.Repeat(" ", keyW-lipgloss.Width(kb.key))
+		key := styleKeysKey.Render(kb.key + pad)
+		if kb.sample != "" {
+			key = kb.sample + pad
+		}
 		lines = append(lines, key+"  "+kb.desc)
 	}
 	return strings.Join(lines, "\n")
@@ -107,6 +129,9 @@ func (m *Model) renderKeysView() string {
 	sections := keySections()
 	keyW := 0
 	for _, s := range sections {
+		if s.legend {
+			continue
+		}
 		for _, kb := range s.bindings {
 			keyW = max(keyW, lipgloss.Width(kb.key))
 		}
@@ -180,4 +205,24 @@ func renderKeysBox(body string, l keysLayout, footer string) string {
 		return styleKeysBox.Padding(0, 1).Render(title + "\n" + body + "\n" + footer)
 	}
 	return styleKeysBox.Render(title + "\n\n" + body + "\n\n" + footer)
+}
+
+// copilotLegend explains the Copilot monitor's tile indicators, drawn by the
+// functions the tiles use.
+func copilotLegend() []keyBinding {
+	row := func(st *review.CopilotStatus, desc string) keyBinding {
+		sample := copilotStateBadge(st)
+		return keyBinding{key: ansi.Strip(sample), desc: desc, sample: sample}
+	}
+	todo := copilotTodoBadge("N")
+	return []keyBinding{
+		row(nil, "watched; no open PR or no poll yet"),
+		row(&review.CopilotStatus{State: review.CopilotNone}, "Copilot never asked to review"),
+		row(&review.CopilotStatus{State: review.CopilotPending}, "waiting for Copilot's review"),
+		row(&review.CopilotStatus{State: review.CopilotDone}, "reviewed the latest commit"),
+		row(&review.CopilotStatus{State: review.CopilotStale}, "reviewed an older commit"),
+		{key: ansi.Strip(todo), desc: "N comments to answer (before branch)", sample: todo},
+		{key: ansi.Strip(copilotAutoMark), desc: "after state: W sends them to an agent", sample: copilotAutoMark},
+		{key: "42s", desc: "until the next check (every 60s)", sample: styleDim.Render("42s")},
+	}
 }

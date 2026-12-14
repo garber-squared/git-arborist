@@ -2,15 +2,18 @@ package tui
 
 import (
 	"path/filepath"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/garber-squared/git-arborist/internal/activity"
 	"github.com/garber-squared/git-arborist/internal/agent"
+	"github.com/garber-squared/git-arborist/internal/brief"
 	"github.com/garber-squared/git-arborist/internal/gitstatus"
 	"github.com/garber-squared/git-arborist/internal/pr"
 	"github.com/garber-squared/git-arborist/internal/register"
+	"github.com/garber-squared/git-arborist/internal/review"
 	"github.com/garber-squared/git-arborist/internal/watcher"
 	"github.com/garber-squared/git-arborist/internal/worktree"
 )
@@ -53,6 +56,19 @@ type Row struct {
 	// ParentIssue is the GitHub issue that this branch's issue is a sub-issue
 	// of, 0 when it has none (or is not known yet). See family.go.
 	ParentIssue int
+
+	// Copilot is the last poll of Copilot's review of PR, nil until the first
+	// one returns. Polled every 60s while the PR is open (see copilot.go).
+	Copilot *review.CopilotStatus
+
+	// PRChecked reports that the PR lookup has returned at least once, so a
+	// nil PR means "none" rather than "not known yet".
+	PRChecked bool
+	// Brief is what the tile shows in place of the pane while no agent is in
+	// it: the open PR's state or the branch's build (see brief.go). BriefErr
+	// is the last failed fetch's error, cleared by a good one.
+	Brief    *brief.Brief
+	BriefErr string
 
 	// Command is the non-agent process running in the worktree's pane, empty
 	// when there is none.
@@ -111,8 +127,27 @@ type Model struct {
 	family map[string]familyInfo
 	// familyView limits the grid to master/slave worktrees (m).
 	familyView familyView
+	// familyRoot is the parent worktree whose family familyFocus shows.
+	familyRoot string
 	// activeOnly hides worktrees with nothing running and no recent changes (f).
 	activeOnly bool
+	// copilotWatch holds the worktrees (by path) whose Copilot review is
+	// monitored (w): polling an open PR, resolving dealt-with threads, and the
+	// tile badges. Empty by default, since monitoring writes to GitHub.
+	copilotWatch map[string]bool
+	// copilotAuto is the subset of copilotWatch that also sends new Copilot
+	// comments on to an agent by itself (W): R for a worktree with no parent
+	// tile, P for a sub whose parent has one.
+	copilotAuto map[string]bool
+	// copilotSent holds, per auto-sending worktree, the Copilot thread ids
+	// already sent, so a poll only sends when a new one appears. Not
+	// persisted: after a restart, open comments are sent once more.
+	copilotSent map[string]map[string]bool
+	// copilotNext is when the next Copilot poll fires (zero until armed).
+	copilotNext time.Time
+	// briefInFlight holds the worktrees whose brief is being fetched, so the
+	// 3s agent tick does not start a second fetch while one is running.
+	briefInFlight map[string]bool
 	// flashOn is the current phase of the border flash on active tiles.
 	flashOn bool
 
@@ -148,20 +183,25 @@ func NewModel(repoRoot, focusPath string) Model {
 	// Start in the view the last session quit in.
 	saved := loadState(stateFile)
 	return Model{
-		scope:      saved.scope,
-		familyView: saved.familyView,
-		activeOnly: saved.activeOnly,
-		activity:   activity.NewTracker(),
-		create:     createState{input: ci},
-		repoRoot:   repoRoot,
-		stateFile:  stateFile,
-		register:   register.Load(filepath.Join(repoRoot, ".git", "arborist-register.json")),
-		focusPath:  focusPath,
-		input:      ti,
-		history:    loadHistory(histFile),
-		histSel:    -1,
-		histFile:   histFile,
-		selected:   make(map[string]bool),
+		scope:         saved.scope,
+		familyView:    saved.familyView,
+		familyRoot:    saved.familyRoot,
+		activeOnly:    saved.activeOnly,
+		copilotWatch:  watchSet(saved.copilotWatch),
+		copilotAuto:   watchSet(saved.copilotAuto),
+		copilotSent:   make(map[string]map[string]bool),
+		briefInFlight: make(map[string]bool),
+		activity:      activity.NewTracker(),
+		create:        createState{input: ci},
+		repoRoot:      repoRoot,
+		stateFile:     stateFile,
+		register:      register.Load(filepath.Join(repoRoot, ".git", "arborist-register.json")),
+		focusPath:     focusPath,
+		input:         ti,
+		history:       loadHistory(histFile),
+		histSel:       -1,
+		histFile:      histFile,
+		selected:      make(map[string]bool),
 	}
 }
 

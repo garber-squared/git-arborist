@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -27,7 +30,20 @@ func main() {
 	// that feed events back into the Bubble Tea event loop.
 	m.SetSendFn(p.Send)
 
-	if _, err := p.Run(); err != nil {
+	// Closing the terminal or the tmux window sends SIGHUP, which would kill
+	// the program mid-run; quit cleanly instead, so the state below is saved.
+	// (Bubble Tea itself handles SIGINT and SIGTERM.)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		<-hup
+		p.Quit()
+	}()
+
+	_, err = p.Run()
+	// However the program stopped (q, a signal, an error), keep the session.
+	m.SaveState()
+	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

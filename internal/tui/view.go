@@ -122,13 +122,19 @@ func (m *Model) renderNormalView() string {
 
 	head := "· scope: " + m.scope.String()
 	if m.familyView != familyAll {
-		head += " · " + m.familyView.String()
+		head += " · " + m.familyViewLabel()
 	}
 	if m.activeOnly {
 		head += " · active only"
 	}
 	if m.activeOnly || m.familyView != familyAll {
 		head += fmt.Sprintf(" (%d of %d)", len(m.rows), len(m.allRows))
+	}
+	if n := len(m.copilotWatch); n > 0 {
+		head += fmt.Sprintf(" · copilot watch: %d", n)
+		if a := len(m.copilotAuto); a > 0 {
+			head += fmt.Sprintf(" (%d auto)", a)
+		}
 	}
 	if n := len(m.selected); n > 0 {
 		head += fmt.Sprintf(" · %d selected", n)
@@ -214,8 +220,9 @@ func (m *Model) withVersion(title string) string {
 func (m *Model) renderExpandedView() string {
 	row := m.rows[m.cursorIdx]
 
-	// 80% of terminal width, full available height
-	expW := m.width * 80 / 100
+	// Full terminal width and available height: the point of expanding is to
+	// see as much of the pane as fits.
+	expW := m.width
 	if expW < 40 {
 		expW = 40
 	}
@@ -432,10 +439,15 @@ func (m *Model) renderTileAt(row Row, tileW, tileH int, style lipgloss.Style, ma
 
 	// Header line: bold branch name, prefixed with a check when marked.
 	branchStyle := lipgloss.NewStyle().Bold(true)
-	header := branchStyle.Render(truncate(row.Worktree.Branch, innerW))
+	// Ahead of the branch: the mark, then Copilot comments awaiting an answer.
+	prefix := m.copilotTodo(row)
 	if marked {
-		header = styleMark.Render("✓ ") + branchStyle.Render(truncate(row.Worktree.Branch, innerW-2))
+		prefix = styleMark.Render("✓ ") + prefix
 	}
+	if prefix != "" {
+		prefix += " "
+	}
+	header := prefix + branchStyle.Render(truncate(row.Worktree.Branch, max(1, innerW-lipgloss.Width(prefix))))
 
 	// Info line: submodule | agent | git status | PR#
 	var infoParts []string
@@ -467,10 +479,15 @@ func (m *Model) renderTileAt(row Row, tileW, tileH int, style lipgloss.Style, ma
 		}
 		infoParts = append(infoParts, label.Render(text))
 	}
-	infoParts = append(infoParts, row.GitStatus.String())
+	// The PR and its Copilot state go before the git status, which can run
+	// long ("dirty ↑7 ↓2 +1 staged 7 untracked") and is what truncation cuts.
 	if row.PR != nil {
 		infoParts = append(infoParts, fmt.Sprintf("#%d", row.PR.Number))
 	}
+	if badge := m.copilotBadge(row); badge != "" {
+		infoParts = append(infoParts, badge)
+	}
+	infoParts = append(infoParts, row.GitStatus.String())
 	if row.Port != 0 {
 		infoParts = append(infoParts, styleDim.Render(fmt.Sprintf(":%d", row.Port)))
 	}
@@ -489,7 +506,9 @@ func (m *Model) renderTileAt(row Row, tileW, tileH int, style lipgloss.Style, ma
 	}
 
 	var body string
-	if row.PaneContent != "" {
+	if showsBrief(row) && !m.typingInto(row) {
+		body = m.renderBrief(row, innerW, bodyH)
+	} else if row.PaneContent != "" {
 		body = cropPaneContent(row.PaneContent, innerW, bodyH)
 	} else {
 		placeholder := "No tmux pane"
@@ -583,7 +602,7 @@ func (m *Model) renderEmptyState() string {
 	// Worktrees exist, they are just all quiet: say so, rather than implying
 	// there is nothing to work on.
 	if m.familyView != familyAll && len(m.allRows) > 0 {
-		b.WriteString(fmt.Sprintf("\n  No %s worktrees to show.\n", m.familyView))
+		b.WriteString(fmt.Sprintf("\n  No %s worktrees to show.\n", m.familyViewLabel()))
 		b.WriteString("\n  " + styleDim.Render(fmt.Sprintf("%d hidden · press m to change", len(m.allRows))) + "\n")
 		return b.String()
 	}

@@ -25,6 +25,8 @@ type reviewSentMsg struct {
 	sent   bool     // something was pasted (or tried to be: see err)
 	failed []string // "#<pr>: <error>" for each PR whose lookup failed
 	err    error    // the paste itself failed
+	// auto is the worktree whose Copilot monitor sent this (W), "" for R/P.
+	auto string
 }
 
 // sendReviewComments gathers AI review comments and pastes them into an
@@ -39,7 +41,12 @@ func (m *Model) sendReviewComments(toParent bool) tea.Cmd {
 	if m.cursorIdx >= len(m.rows) {
 		return nil
 	}
-	row := m.rows[m.cursorIdx]
+	return m.sendReviewCommentsFor(m.rows[m.cursorIdx], toParent)
+}
+
+// sendReviewCommentsFor is R (toParent false) or P for any tile, not only the
+// focused one: the Copilot monitor's auto-send (W) runs it from a poll.
+func (m *Model) sendReviewCommentsFor(row Row, toParent bool) tea.Cmd {
 	f := m.family[row.Worktree.Path]
 
 	dest := row
@@ -142,8 +149,12 @@ func prList(prs []int) string {
 	return strings.Join(s, ", ")
 }
 
-// applyReviewSent reports the outcome in the status line.
+// applyReviewSent reports the outcome in the status line. An auto-send that
+// pasted nothing forgets what it sent, so the next poll tries again.
 func (m *Model) applyReviewSent(msg reviewSentMsg) tea.Cmd {
+	if msg.auto != "" && (msg.err != nil || !msg.sent) {
+		delete(m.copilotSent, msg.auto)
+	}
 	failed := ""
 	if len(msg.failed) > 0 {
 		failed = " · failed " + strings.Join(msg.failed, "; ")

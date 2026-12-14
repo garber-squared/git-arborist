@@ -44,11 +44,18 @@ func (m *Model) recentActivity(row Row, now time.Time) (activity.Event, bool) {
 func (m *Model) applyFilter() {
 	focused := m.focusedPath()
 	m.family = buildFamilies(m.allRows)
+	// The family shown by familyFocus is gone (its parent worktree was removed,
+	// or the state file named one that no longer exists): show everything.
+	if m.familyView == familyFocus && len(m.allRows) > 0 {
+		if _, ok := m.rowByPath(m.familyRoot); !ok {
+			m.familyView, m.familyRoot = familyAll, ""
+		}
+	}
 
 	now := time.Now()
 	rows := make([]Row, 0, len(m.allRows))
 	for _, row := range m.allRows {
-		if !m.familyView.keeps(m.family[row.Worktree.Path].Role) {
+		if !m.familyKeeps(row.Worktree.Path) {
 			continue
 		}
 		if m.activeOnly && !m.rowActive(row, now) {
