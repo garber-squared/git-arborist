@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,10 @@ type prFetchedMsg struct {
 	// parentOK is false when that lookup failed and parent means nothing.
 	parent   int
 	parentOK bool
+	// issue is the worktree's issue as resolved by worktreeIssue, 0 when none.
+	issue int
+	// issueOverride reports that issue came from the arborist-issue config.
+	issueOverride bool
 }
 
 // fetchPRCmd looks up the PR for a worktree off the main update loop, along
@@ -43,10 +48,9 @@ type prFetchedMsg struct {
 func fetchPRCmd(wt worktree.Worktree) tea.Cmd {
 	return func() tea.Msg {
 		msg := prFetchedMsg{wt: wt, pr: pr.Fetch(wt.Path)}
-		// The strict rule: "release-1.6.0" must not be read as issue #1 and
-		// gain a parent it does not have.
-		if issue := pr.LinkedIssueNumber(wt.Branch); issue != "" {
-			msg.parent, msg.parentOK = pr.ParentIssue(wt.Path, issue)
+		msg.issue, msg.issueOverride = worktreeIssue(wt, msg.pr)
+		if msg.issue != 0 {
+			msg.parent, msg.parentOK = pr.ParentIssue(wt.Path, strconv.Itoa(msg.issue))
 		} else {
 			msg.parentOK = true
 		}
@@ -148,7 +152,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.refreshAll()
 
 	case prFetchedMsg:
-		return m, m.applyPR(msg.wt, msg.pr, msg.parent, msg.parentOK)
+		return m, m.applyPR(msg)
 
 	case copilotTickMsg:
 		return m, tea.Batch(m.pollAllCopilot(), m.scheduleCopilotTick())
@@ -662,6 +666,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorIdx < len(m.rows) {
 			row := m.rows[m.cursorIdx]
 			num := pr.IssueNumberFromBranch(row.Worktree.Branch)
+			if n := rowIssue(row); n != 0 {
+				num = strconv.Itoa(n)
+			}
 			if num == "" {
 				m.message = fmt.Sprintf("No issue number in branch name '%s'", row.Worktree.Branch)
 			} else if err := pr.OpenIssueInBrowser(row.Worktree.Path, num); err != nil {
@@ -850,17 +857,20 @@ func (m *Model) refreshAll() tea.Cmd {
 		wg.Add(1)
 		go func(i int, wt worktree.Worktree) {
 			defer wg.Done()
+			issue, override := localIssue(wt, prevRow[wt.Path].Issue)
 			allRows[i] = Row{
-				Worktree:    wt,
-				GitStatus:   gitstatus.Get(wt.Path),
-				AgentState:  agent.ReadState(wt.Path),
-				PR:          prevPR[wt.Path],
-				ParentIssue: prevParent[wt.Path],
-				Copilot:     prevCopilot[wt.Path],
-				Port:        ports[wt.RepoRoot].Port(wt.Path),
-				PRChecked:   prevRow[wt.Path].PRChecked,
-				Brief:       prevRow[wt.Path].Brief,
-				BriefErr:    prevRow[wt.Path].BriefErr,
+				Worktree:      wt,
+				GitStatus:     gitstatus.Get(wt.Path),
+				AgentState:    agent.ReadState(wt.Path),
+				PR:            prevPR[wt.Path],
+				Issue:         issue,
+				IssueOverride: override,
+				ParentIssue:   prevParent[wt.Path],
+				Copilot:       prevCopilot[wt.Path],
+				Port:          ports[wt.RepoRoot].Port(wt.Path),
+				PRChecked:     prevRow[wt.Path].PRChecked,
+				Brief:         prevRow[wt.Path].Brief,
+				BriefErr:      prevRow[wt.Path].BriefErr,
 			}
 		}(i, wt)
 	}
@@ -964,7 +974,8 @@ func (m *Model) refreshAll() tea.Cmd {
 //
 // An open PR whose Copilot review has not been polled yet (or whose PR number
 // changed) is polled now rather than at the next 60s tick.
-func (m *Model) applyPR(wt worktree.Worktree, p *pr.PullRequest, parent int, parentOK bool) tea.Cmd {
+func (m *Model) applyPR(msg prFetchedMsg) tea.Cmd {
+	wt, p := msg.wt, msg.pr
 	if p != nil && p.State == "MERGED" {
 		var st *agent.State
 		for i := range m.allRows {
@@ -995,8 +1006,9 @@ func (m *Model) applyPR(wt worktree.Worktree, p *pr.PullRequest, parent int, par
 			}
 			row.PR = p
 			row.PRChecked = true
-			if parentOK {
-				row.ParentIssue = parent
+			row.Issue, row.IssueOverride = msg.issue, msg.issueOverride
+			if msg.parentOK {
+				row.ParentIssue = msg.parent
 			}
 			m.applyFilter()
 			// The first lookup, or a PR that opened or went away, changes

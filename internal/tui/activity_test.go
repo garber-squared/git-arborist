@@ -158,7 +158,7 @@ func TestFilterIgnoresALeftoverAgentStateFile(t *testing.T) {
 
 func TestFilterKeepsTheCursorOnItsWorktree(t *testing.T) {
 	m := filterModel("one", "two", "three")
-	m.cursorIdx = 2 // "three"
+	m.restoreCursor("/repo/worktrees/three")
 	m.activity.Record("/repo/worktrees/two", activity.KindFile, time.Now())
 	m.activity.Record("/repo/worktrees/three", activity.KindCommit, time.Now())
 

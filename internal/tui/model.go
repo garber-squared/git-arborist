@@ -53,6 +53,13 @@ type Row struct {
 	PaneContent   string // captured pane text
 	Port          int    // dev port assigned to this worktree, 0 if none
 
+	// Issue is the GitHub issue this worktree is for, 0 when none (or not
+	// known yet): see worktreeIssue in family.go.
+	Issue int
+	// IssueOverride reports that Issue comes from the branch's
+	// arborist-issue git config, which wins ties for a family's parent.
+	IssueOverride bool
+
 	// ParentIssue is the GitHub issue that this branch's issue is a sub-issue
 	// of, 0 when it has none (or is not known yet). See family.go.
 	ParentIssue int

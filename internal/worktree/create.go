@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -327,6 +328,23 @@ func SetupCommand(wt Worktree) string {
 func IssueLabel(dir string) string {
 	return gitConfig(dir, "arborist.issueLabel")
 }
+
+// IssueOverride is the issue a branch was declared to belong to with
+// `git config branch.<branch>.arborist-issue <number>`, or "" when it was not
+// (or the value is not a number). It is for branches whose names carry no
+// issue number, such as dependabot's.
+func IssueOverride(dir, branch string) string {
+	if branch == "" {
+		return ""
+	}
+	v := strings.TrimPrefix(gitConfig(dir, "branch."+branch+".arborist-issue"), "#")
+	if !issueNumberRe.MatchString(v) {
+		return ""
+	}
+	return v
+}
+
+var issueNumberRe = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // gitConfig reads one config value from the repository containing dir,
 // returning "" when it is unset.

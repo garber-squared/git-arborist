@@ -1,14 +1,19 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"path"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/garber-squared/git-arborist/internal/activity"
 	"github.com/garber-squared/git-arborist/internal/pr"
+	"github.com/garber-squared/git-arborist/internal/worktree"
 )
 
 // A worktree family is a parent GitHub issue's worktree plus the worktrees of
@@ -144,6 +149,95 @@ func (m *Model) cycleFamilyView() {
 	m.familyView = m.familyView.next()
 }
 
+// sortRows orders the grid in every view: by repository (in the order git
+// first listed each), then by family, each family as one block — its parent
+// worktree first, then its subs — and everything by branch name in natural
+// order, so "999-x" precedes "1000-y". A family is placed by its parent's
+// branch; subs whose parent has no worktree here form a block placed by the
+// first of them; a stand-alone worktree is a block of its own.
+func (m *Model) sortRows(rows []Row) {
+	repoOrder := make(map[string]int)
+	branchOf := make(map[string]string, len(m.allRows))
+	type orphanKey struct {
+		repo  string
+		issue int
+	}
+	orphans := make(map[orphanKey]string) // parent issue → first sub's branch
+	for _, row := range m.allRows {
+		wt := row.Worktree
+		if _, ok := repoOrder[wt.RepoRoot]; !ok {
+			repoOrder[wt.RepoRoot] = len(repoOrder)
+		}
+		branchOf[wt.Path] = wt.Branch
+		if f := m.family[wt.Path]; f.Role == roleSub && f.ParentPath == "" {
+			k := orphanKey{wt.RepoRoot, f.Issue}
+			if b, ok := orphans[k]; !ok || naturalCompare(wt.Branch, b) < 0 {
+				orphans[k] = wt.Branch
+			}
+		}
+	}
+	block := func(row Row) string {
+		if root := m.familyRootOf(row.Worktree.Path); root != "" {
+			return branchOf[root]
+		}
+		if f := m.family[row.Worktree.Path]; f.Role == roleSub {
+			return orphans[orphanKey{row.Worktree.RepoRoot, f.Issue}]
+		}
+		return row.Worktree.Branch
+	}
+	slices.SortStableFunc(rows, func(a, b Row) int {
+		if c := cmp.Compare(repoOrder[a.Worktree.RepoRoot], repoOrder[b.Worktree.RepoRoot]); c != 0 {
+			return c
+		}
+		if c := naturalCompare(block(a), block(b)); c != 0 {
+			return c
+		}
+		// Within a block the parent leads.
+		if ap, bp := m.family[a.Worktree.Path].Role == roleParent, m.family[b.Worktree.Path].Role == roleParent; ap != bp {
+			if ap {
+				return -1
+			}
+			return 1
+		}
+		if c := naturalCompare(a.Worktree.Branch, b.Worktree.Branch); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Worktree.Path, b.Worktree.Path)
+	})
+}
+
+// naturalCompare compares strings with runs of digits compared as numbers.
+func naturalCompare(a, b string) int {
+	for a != "" && b != "" {
+		da, db := digitRun(a), digitRun(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if c := cmp.Compare(len(na), len(nb)); c != 0 {
+				return c
+			}
+			if c := strings.Compare(na, nb); c != 0 {
+				return c
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// digitRun is the length of the run of ASCII digits s starts with.
+func digitRun(s string) int {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i
+}
+
 // familyViewLabel names the current family view for the title and status
 // line; the single-family view says which family.
 func (m *Model) familyViewLabel() string {
@@ -158,10 +252,76 @@ func (m *Model) familyViewLabel() string {
 	return m.familyView.String()
 }
 
-// rowIssue is the issue a worktree's branch was created for, 0 when none.
+// rowIssue is the issue a worktree is for, 0 when none. Row.Issue is filled
+// in by refreshAll and the PR lookup; until then the branch name decides.
 func rowIssue(row Row) int {
+	if row.Issue != 0 {
+		return row.Issue
+	}
 	n, _ := strconv.Atoi(pr.LinkedIssueNumber(row.Worktree.Branch))
 	return n
+}
+
+// branchIssue is the issue the branch itself names: the
+// `branch.<branch>.arborist-issue` git config if set (override is then true),
+// else the strict `<number>-slug` rule ("release-1.6.0" must not be read as
+// issue #1 and gain a parent it does not have). 0 when neither gives one.
+func branchIssue(wt worktree.Worktree) (n int, override bool) {
+	if s := worktree.IssueOverride(wt.Path, wt.Branch); s != "" {
+		n, _ = strconv.Atoi(s)
+		return n, true
+	}
+	n, _ = strconv.Atoi(pr.LinkedIssueNumber(wt.Branch))
+	return n, false
+}
+
+// worktreeIssue is the issue a worktree is for: what the branch names (see
+// branchIssue), else the one issue its PR closes in the same repository. The
+// fallback covers branches named by bots or by hand, such as dependabot's.
+func worktreeIssue(wt worktree.Worktree, p *pr.PullRequest) (n int, override bool) {
+	if n, override = branchIssue(wt); n != 0 {
+		return n, override
+	}
+	if p != nil {
+		return p.ClosingIssue(), false
+	}
+	return 0, false
+}
+
+// localIssue is Row.Issue as refreshAll can know it without the network: what
+// the branch names, else what the last PR lookup found (prev), which the next
+// lookup confirms or clears.
+func localIssue(wt worktree.Worktree, prev int) (n int, override bool) {
+	if n, override = branchIssue(wt); n != 0 {
+		return n, override
+	}
+	return prev, false
+}
+
+// parentRank orders the worktrees that claim the same issue, best first, for
+// the one that becomes the family's parent: an explicit arborist-issue
+// override, then a branch named just the number ("2898" or "ds/2898"), then
+// any other; ties go to the branch that sorts first (naturalCompare), then the
+// path, so the choice does not depend on the order git lists worktrees in.
+func parentRank(row Row) int {
+	switch {
+	case row.IssueOverride:
+		return 0
+	case path.Base(row.Worktree.Branch) == strconv.Itoa(rowIssue(row)):
+		return 1
+	}
+	return 2
+}
+
+// betterParent reports whether a should be the parent rather than b.
+func betterParent(a, b Row) bool {
+	if ra, rb := parentRank(a), parentRank(b); ra != rb {
+		return ra < rb
+	}
+	if c := naturalCompare(a.Worktree.Branch, b.Worktree.Branch); c != 0 {
+		return c < 0
+	}
+	return a.Worktree.Path < b.Worktree.Path
 }
 
 // buildFamilies places every worktree in its family. Issue numbers are only
@@ -171,11 +331,20 @@ func buildFamilies(rows []Row) map[string]familyInfo {
 		repo  string
 		issue int
 	}
-	parents := make(map[key]string) // issue → worktree path
+	// Several worktrees can claim one issue ("2898-org" and "2898-redate");
+	// only the best (betterParent) becomes the family's parent.
+	best := make(map[key]Row)
 	for _, row := range rows {
 		if n := rowIssue(row); n != 0 {
-			parents[key{row.Worktree.RepoRoot, n}] = row.Worktree.Path
+			k := key{row.Worktree.RepoRoot, n}
+			if cur, ok := best[k]; !ok || betterParent(row, cur) {
+				best[k] = row
+			}
 		}
+	}
+	parents := make(map[key]string, len(best)) // issue → worktree path
+	for k, row := range best {
+		parents[k] = row.Worktree.Path
 	}
 
 	fam := make(map[string]familyInfo)

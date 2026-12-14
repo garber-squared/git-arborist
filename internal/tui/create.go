@@ -411,6 +411,15 @@ func (r createRequest) run() worktreeCreatedMsg {
 	return worktreeCreatedMsg{wt: wt, notes: notes}
 }
 
+// windowIssue is ARBORIST_ISSUE: the branch's arborist-issue override, else the
+// loose reading of its name.
+func windowIssue(wt worktree.Worktree) string {
+	if s := worktree.IssueOverride(wt.Path, wt.Branch); s != "" {
+		return s
+	}
+	return pr.IssueNumberFromBranch(wt.Branch)
+}
+
 // windowEnv is the context arborist exports into a worktree's tmux window so
 // the setup and start commands can use it, e.g.
 // `make issue-fetch ISSUE=$ARBORIST_ISSUE`. ARBORIST_ISSUE is empty when the
@@ -424,7 +433,7 @@ func windowEnv(wt worktree.Worktree) []string {
 	env := []string{
 		"ARBORIST_WORKTREE=" + wt.Path,
 		"ARBORIST_BRANCH=" + wt.Branch,
-		"ARBORIST_ISSUE=" + pr.IssueNumberFromBranch(wt.Branch),
+		"ARBORIST_ISSUE=" + windowIssue(wt),
 	}
 	if p := assignPort(wt); p != 0 {
 		env = append(env, fmt.Sprintf("ARBORIST_PORT=%d", p))

@@ -364,3 +364,28 @@ func TestIssueLabel(t *testing.T) {
 		t.Errorf("IssueLabel = %q, want %q", got, want)
 	}
 }
+
+func TestIssueOverride(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "git", "init", "-q", "-b", "main")
+	const branch = "dependabot/npm_and_yarn/npm_and_yarn-30082ae718"
+	if got := IssueOverride(dir, branch); got != "" {
+		t.Errorf("unset: got %q, want empty", got)
+	}
+	for _, tc := range []struct{ value, want string }{
+		{"2961", "2961"},
+		{"#2961", "2961"},
+		{"0", ""},
+		{"-3", ""},
+		{"abc", ""},
+		{"12x", ""},
+	} {
+		run(t, dir, "git", "config", "branch."+branch+".arborist-issue", tc.value)
+		if got := IssueOverride(dir, branch); got != tc.want {
+			t.Errorf("value %q: got %q, want %q", tc.value, got, tc.want)
+		}
+	}
+	if got := IssueOverride(dir, ""); got != "" {
+		t.Errorf("empty branch: got %q, want empty", got)
+	}
+}

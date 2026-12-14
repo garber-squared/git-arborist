@@ -16,6 +16,36 @@ type PullRequest struct {
 	State   string `json:"state"`
 	Title   string `json:"title"`
 	IsDraft bool   `json:"isDraft"`
+	URL     string `json:"url"`
+	// Closing lists the issues the PR will close when it merges ("Fixes #12"
+	// in its body, or a link made in its Development sidebar).
+	Closing []ClosingIssue `json:"closingIssuesReferences"`
+}
+
+// ClosingIssue is one entry of a PR's closingIssuesReferences.
+type ClosingIssue struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+}
+
+// ClosingIssue is the issue this PR closes, when that is unambiguous: exactly
+// one closing issue in the PR's own repository, else 0. A PR may close issues
+// in other repositories, and issue numbers mean nothing across repositories.
+func (p PullRequest) ClosingIssue() int {
+	repo, _, ok := strings.Cut(p.URL, "/pull/")
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, c := range p.Closing {
+		if r, _, ok := strings.Cut(c.URL, "/issues/"); ok && r == repo {
+			if n != 0 {
+				return 0
+			}
+			n = c.Number
+		}
+	}
+	return n
 }
 
 // String returns a compact display string.
@@ -29,7 +59,7 @@ func (p PullRequest) String() string {
 // Fetch retrieves the PR associated with the branch checked out in worktreePath.
 // Returns nil if no PR exists.
 func Fetch(worktreePath string) *PullRequest {
-	cmd := exec.Command("gh", "pr", "view", "--json", "number,state,title,isDraft")
+	cmd := exec.Command("gh", "pr", "view", "--json", "number,state,title,isDraft,url,closingIssuesReferences")
 	cmd.Dir = worktreePath
 	out, err := cmd.Output()
 	if err != nil {

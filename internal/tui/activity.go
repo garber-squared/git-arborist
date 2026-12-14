@@ -63,6 +63,7 @@ func (m *Model) applyFilter() {
 		}
 		rows = append(rows, row)
 	}
+	m.sortRows(rows)
 	m.rows = rows
 
 	m.restoreCursor(focused)
