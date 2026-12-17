@@ -1046,6 +1046,7 @@ func (m *Model) refreshAgents() {
 		// below is a file an agent left behind, which says nothing about whether
 		// it is still there, so it must not keep a tile on screen.
 		m.allRows[i].AgentPresent = found && info.Name != ""
+		m.allRows[i].DetectedTarget = info.Target
 		switch {
 		case found && info.Name != "":
 			m.allRows[i].ActiveAgent = info.Name
@@ -1081,7 +1082,9 @@ func (m *Model) refreshPaneTargets() {
 	// worktree; show the focused one, not whichever tmux happened to list last.
 	pathToTarget := make(map[string]string)
 	pathActive := make(map[string]bool)
+	exists := make(map[string]bool, len(panes))
 	for _, p := range panes {
+		exists[p.Target] = true
 		if _, ok := pathToTarget[p.Path]; ok && pathActive[p.Path] && !p.Active {
 			continue
 		}
@@ -1090,8 +1093,14 @@ func (m *Model) refreshPaneTargets() {
 	}
 
 	for i, row := range m.allRows {
-		// Prefer agent state TMUX ref if available
-		if row.AgentState != nil && row.AgentState.TMUX.Session != "" {
+		// The pane agent detection chose comes first: AgentPresent and Working
+		// describe that pane, and R pastes into PaneTarget trusting
+		// AgentPresent, so with two windows in one worktree any other choice
+		// draws one pane and reports (or pastes into) another. It is from the
+		// last agent tick, so it is used only while the pane still exists.
+		if row.DetectedTarget != "" && exists[row.DetectedTarget] {
+			m.allRows[i].PaneTarget = row.DetectedTarget
+		} else if row.AgentState != nil && row.AgentState.TMUX.Session != "" {
 			m.allRows[i].PaneTarget = fmt.Sprintf("%s:%d.%d",
 				row.AgentState.TMUX.Session,
 				row.AgentState.TMUX.Window,

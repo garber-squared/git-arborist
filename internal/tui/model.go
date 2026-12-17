@@ -50,8 +50,13 @@ type Row struct {
 	ActiveAgent   string
 	AgentActivity agent.Activity
 	PaneTarget    string // tmux target like "session:1.0"
-	PaneContent   string // captured pane text
-	Port          int    // dev port assigned to this worktree, 0 if none
+	// DetectedTarget is the pane agent detection last chose for this worktree
+	// (an agent, else work, else whatever is running), empty when every pane
+	// sits at a prompt. PaneTarget prefers it, so a worktree with two windows
+	// shows the one AgentPresent and Working describe.
+	DetectedTarget string
+	PaneContent    string // captured pane text
+	Port           int    // dev port assigned to this worktree, 0 if none
 
 	// Issue is the GitHub issue this worktree is for, 0 when none (or not
 	// known yet): see worktreeIssue in family.go.

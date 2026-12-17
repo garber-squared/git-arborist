@@ -28,6 +28,10 @@ type AgentInfo struct {
 	// Working reports that Command is work rather than something merely left
 	// running: a test run counts, a log tail does not.
 	Working bool
+	// Target is the tmux pane this was found in ("session:1.0"). A worktree can
+	// have several panes; the tile must show this one, so that what it draws,
+	// what it reports and where R pastes are the same pane.
+	Target string
 }
 
 // shellCommands are the foreground commands that mean "nothing is running
@@ -79,8 +83,12 @@ var runnerTokens = []string{
 // Returns an empty map if tmux is unavailable or /proc is not accessible.
 func DetectAll() map[string]AgentInfo {
 	result := make(map[string]AgentInfo)
+	// arborist's own pane is left out, as tmux.ListPanes leaves it out: it is
+	// never a tile's pane, so it must not win the worktree it was started in.
+	self := os.Getenv("TMUX_PANE")
 
-	cmd := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}")
+	// The path goes last: it is the only field that can contain a tab.
+	cmd := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}")
 	out, err := cmd.Output()
 	if err != nil {
 		return result
@@ -90,11 +98,15 @@ func DetectAll() map[string]AgentInfo {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 {
+		parts := strings.SplitN(line, "\t", 5)
+		if len(parts) != 5 {
 			continue
 		}
-		pid, paneCmd, panePath := parts[0], parts[1], parts[2]
+		if self != "" && parts[0] == self {
+			continue
+		}
+		target, pid, paneCmd := parts[1], parts[2], parts[3]
+		panePath := strings.TrimSuffix(parts[4], " (deleted)")
 
 		var info AgentInfo
 		if name, agentPID := findAgentInTree(pid, 0); name != "" {
@@ -104,6 +116,7 @@ func DetectAll() map[string]AgentInfo {
 		} else {
 			continue
 		}
+		info.Target = target
 
 		// Several panes can share a worktree. Keep the most telling one, so the
 		// tile does not flicker between them as the map is rebuilt: an agent
