@@ -334,10 +334,25 @@ func IssueLabel(dir string) string {
 // (or the value is not a number). It is for branches whose names carry no
 // issue number, such as dependabot's.
 func IssueOverride(dir, branch string) string {
+	return branchIssueConfig(dir, branch, "arborist-issue")
+}
+
+// ParentOverride is the parent issue a branch was declared to belong under
+// with `git config branch.<branch>.arborist-parent <number>`, or "" when it was
+// not (or the value is not a number). It makes the worktree a sub of that
+// issue's worktree without a GitHub sub-issue, for worktrees a script creates
+// to do one part of an issue's work (dependabot-review.sh's rebuild branches).
+func ParentOverride(dir, branch string) string {
+	return branchIssueConfig(dir, branch, "arborist-parent")
+}
+
+// branchIssueConfig reads `branch.<branch>.<key>` as an issue number, with or
+// without a leading #, "" when unset or not a number.
+func branchIssueConfig(dir, branch, key string) string {
 	if branch == "" {
 		return ""
 	}
-	v := strings.TrimPrefix(gitConfig(dir, "branch."+branch+".arborist-issue"), "#")
+	v := strings.TrimPrefix(gitConfig(dir, "branch."+branch+"."+key), "#")
 	if !issueNumberRe.MatchString(v) {
 		return ""
 	}

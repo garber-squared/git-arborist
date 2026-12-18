@@ -194,6 +194,26 @@ func TestBuildFamiliesResolvedIssue(t *testing.T) {
 	}
 }
 
+// TestBuildFamiliesParentOverride: worktrees declared subs with
+// arborist-parent (ParentIssue set, no issue of their own, as
+// dependabot-review.sh's rebuild branches are) hang under the worktree whose
+// branch names that issue.
+func TestBuildFamiliesParentOverride(t *testing.T) {
+	fam := buildFamilies([]Row{
+		famRow("/r", "/r/wt/track", "3001-dependabot-review-2026-12-18", 0),
+		famRow("/r", "/r/wt/vite", "deps/release-1.10.1/npm_and_yarn/vite-8.0.1-abc1234", 3001),
+		famRow("/r", "/r/wt/jest", "deps/release-1.10.1/npm_and_yarn/jest-30.1.0-def5678", 3001),
+	})
+	if f := fam["/r/wt/track"]; f.Role != roleParent || f.Subs != 2 || f.Issue != 3001 {
+		t.Errorf("track = %+v, want parent of 2 under #3001", f)
+	}
+	for _, p := range []string{"/r/wt/vite", "/r/wt/jest"} {
+		if f := fam[p]; f.Role != roleSub || f.ParentPath != "/r/wt/track" || f.Issue != 3001 {
+			t.Errorf("%s = %+v, want sub of /r/wt/track", p, f)
+		}
+	}
+}
+
 // TestFamilyFocusOrder: the single-family view puts the parent first, then its
 // subs in natural branch order, whatever order git listed them in.
 func TestFamilyFocusOrder(t *testing.T) {

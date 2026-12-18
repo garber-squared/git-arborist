@@ -44,12 +44,15 @@ type prFetchedMsg struct {
 
 // fetchPRCmd looks up the PR for a worktree off the main update loop, along
 // with the parent of the branch's issue, which is what ties a sub-issue's
-// worktree to the worktree of the issue it belongs to.
+// worktree to the worktree of the issue it belongs to. A branch's
+// arborist-parent config names that parent directly and skips the lookup.
 func fetchPRCmd(wt worktree.Worktree) tea.Cmd {
 	return func() tea.Msg {
 		msg := prFetchedMsg{wt: wt, pr: pr.Fetch(wt.Path)}
 		msg.issue, msg.issueOverride = worktreeIssue(wt, msg.pr)
-		if msg.issue != 0 {
+		if n := branchParent(wt); n != 0 {
+			msg.parent, msg.parentOK = n, true
+		} else if msg.issue != 0 {
 			msg.parent, msg.parentOK = pr.ParentIssue(wt.Path, strconv.Itoa(msg.issue))
 		} else {
 			msg.parentOK = true
@@ -858,6 +861,10 @@ func (m *Model) refreshAll() tea.Cmd {
 		go func(i int, wt worktree.Worktree) {
 			defer wg.Done()
 			issue, override := localIssue(wt, prevRow[wt.Path].Issue)
+			parent := branchParent(wt)
+			if parent == 0 {
+				parent = prevParent[wt.Path]
+			}
 			allRows[i] = Row{
 				Worktree:      wt,
 				GitStatus:     gitstatus.Get(wt.Path),
@@ -865,7 +872,7 @@ func (m *Model) refreshAll() tea.Cmd {
 				PR:            prevPR[wt.Path],
 				Issue:         issue,
 				IssueOverride: override,
-				ParentIssue:   prevParent[wt.Path],
+				ParentIssue:   parent,
 				Copilot:       prevCopilot[wt.Path],
 				Port:          ports[wt.RepoRoot].Port(wt.Path),
 				PRChecked:     prevRow[wt.Path].PRChecked,

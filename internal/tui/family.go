@@ -275,6 +275,14 @@ func branchIssue(wt worktree.Worktree) (n int, override bool) {
 	return n, false
 }
 
+// branchParent is the parent issue the branch was declared to belong under
+// with `branch.<branch>.arborist-parent`, 0 when it was not. It wins over the
+// GitHub sub-issue link, and needs no issue of the worktree's own.
+func branchParent(wt worktree.Worktree) int {
+	n, _ := strconv.Atoi(worktree.ParentOverride(wt.Path, wt.Branch))
+	return n
+}
+
 // worktreeIssue is the issue a worktree is for: what the branch names (see
 // branchIssue), else the one issue its PR closes in the same repository. The
 // fallback covers branches named by bots or by hand, such as dependabot's.

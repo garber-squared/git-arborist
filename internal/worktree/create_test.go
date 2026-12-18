@@ -389,3 +389,27 @@ func TestIssueOverride(t *testing.T) {
 		t.Errorf("empty branch: got %q, want empty", got)
 	}
 }
+
+func TestParentOverride(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "git", "init", "-q", "-b", "main")
+	const branch = "deps/release-1.10.1/npm_and_yarn/vite-8.0.1-abc1234"
+	if got := ParentOverride(dir, branch); got != "" {
+		t.Errorf("unset: got %q, want empty", got)
+	}
+	for _, tc := range []struct{ value, want string }{
+		{"3001", "3001"},
+		{"#3001", "3001"},
+		{"0", ""},
+		{"abc", ""},
+	} {
+		run(t, dir, "git", "config", "branch."+branch+".arborist-parent", tc.value)
+		if got := ParentOverride(dir, branch); got != tc.want {
+			t.Errorf("value %q: got %q, want %q", tc.value, got, tc.want)
+		}
+	}
+	// The two settings are separate: a parent is not the branch's own issue.
+	if got := IssueOverride(dir, branch); got != "" {
+		t.Errorf("IssueOverride = %q, want empty", got)
+	}
+}
