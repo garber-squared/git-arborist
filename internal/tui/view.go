@@ -35,6 +35,15 @@ var (
 
 	styleMark = lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true)
 
+	// The tile a pending delete would remove (`d`, then `d` or `D` to
+	// confirm) is veiled: its content shows through in muted text on a dark
+	// red wash, the nearest a terminal gets to a semi-opaque overlay, with the
+	// prompt on a banner across its middle.
+	colorDeleteVeil = lipgloss.Color("#3a1416")
+	borderDeleting  = lipgloss.NewStyle().Border(lipgloss.ThickBorder()).BorderForeground(lipgloss.Color("9")).Background(colorDeleteVeil)
+	styleVeil       = lipgloss.NewStyle().Foreground(lipgloss.Color("#8a6a6a")).Background(colorDeleteVeil)
+	styleVeilBanner = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Background(lipgloss.Color("1")).Bold(true)
+
 	// colorActivity marks a worktree that just changed on disk. Bright cyan is
 	// the one signal colour left: blue is selection, magenta a mark, and
 	// green/red/yellow are agent states.
@@ -426,6 +435,11 @@ func (m *Model) renderTile(row Row, focused bool, now time.Time) string {
 	if ev, active := m.recentActivity(row, now); active && m.flashOn {
 		style = style.BorderForeground(activityColor(ev.Kind))
 	}
+	// A pending delete outranks everything above: the tile it would remove
+	// must be unmistakable.
+	if m.deleteTarget(row) {
+		style = borderDeleting
+	}
 
 	return m.renderTileAt(row, m.tileW, m.tileH, style, marked, now)
 }
@@ -529,10 +543,59 @@ func (m *Model) renderTileAt(row Row, tileW, tileH int, style lipgloss.Style, ma
 	}
 
 	content := strings.Join([]string{header, infoLine, sep, body}, "\n")
+	if m.deleteTarget(row) {
+		content = m.veilForDelete(row, content, innerW, tileH-2)
+	}
 
 	style = style.Width(innerW).Height(tileH - 2)
 
 	return style.Render(content)
+}
+
+// deleteTarget reports whether row is the tile a pending delete confirmation
+// would remove: the focused one, while `d` (or the dirty-tree `D`) awaits its
+// confirming key.
+func (m *Model) deleteTarget(row Row) bool {
+	if !m.confirming && !m.forceConfirming {
+		return false
+	}
+	return m.cursorIdx < len(m.rows) && m.rows[m.cursorIdx].Worktree.Path == row.Worktree.Path
+}
+
+// veilForDelete lays the delete overlay over a tile's content: every line is
+// stripped of its colours and redrawn muted on the veil colour, padded to the
+// full inner size so the wash covers the whole tile, and a banner with the
+// prompt replaces the lines across its middle.
+func (m *Model) veilForDelete(row Row, content string, width, height int) string {
+	lines := strings.Split(content, "\n")
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	lines = lines[:height]
+	for i, l := range lines {
+		plain := ansi.Truncate(ansi.Strip(l), width, "")
+		lines[i] = styleVeil.Render(plain + strings.Repeat(" ", max(0, width-ansi.StringWidth(plain))))
+	}
+
+	keys := "d delete · any other key cancels"
+	if m.forceConfirming {
+		keys = "D force delete · any other key cancels"
+	}
+	banner := []string{"", "✗ DELETE " + row.Worktree.Branch + "?", keys, ""}
+	if m.forceConfirming {
+		banner = append(banner[:2], append([]string{"uncommitted changes will be lost"}, banner[2:]...)...)
+	}
+	top := max(0, (height-len(banner))/2)
+	for i, text := range banner {
+		if top+i >= height {
+			break
+		}
+		text = truncateToWidth(text, max(1, width-2))
+		pad := width - ansi.StringWidth(text)
+		left := pad / 2
+		lines[top+i] = styleVeilBanner.Render(strings.Repeat(" ", left) + text + strings.Repeat(" ", pad-left))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func cropPaneContent(content string, width, maxLines int) string {
