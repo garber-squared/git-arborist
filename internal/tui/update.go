@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,7 +376,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.sendToPane("Down")
 		case "k":
 			return m, m.sendToPane("Up")
-		case "left", "right", "up", "down", "h", "d", "r", "s", "n", "N", " ", "a", "f", "m":
+		case "left", "right", "up", "down", "h", "d", "s", "n", "N", " ", "a", "f", "m":
 			return m, nil
 		case "q", "ctrl+c":
 			m.expanded = false
@@ -448,8 +449,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.sendToPane("Up")
 
 	case msg.String() == "r":
-		m.message = ""
-		return m, m.refreshAll()
+		return m, m.refresh()
 
 	case msg.String() == "f":
 		m.activeOnly = !m.activeOnly
@@ -810,6 +810,78 @@ func (m *Model) refreshSentPanes() {
 		m.allRows[i].PaneContent = tmux.CapturePaneContent(row.PaneTarget)
 	}
 	m.applyFilter()
+}
+
+// refresh is the on-demand refresh (r): it reconciles the tiles with the
+// current `git worktree list` and says what changed. Nothing does this by
+// itself, so worktrees added or removed outside arborist show up here.
+func (m *Model) refresh() tea.Cmd {
+	before, focused := m.allRows, m.focusedPath()
+	m.message = ""
+	cmd := m.refreshAll()
+	if m.message != "" {
+		return cmd // discovery failed; the tiles are unchanged
+	}
+	added, removed := diffRows(before, m.allRows)
+	for _, row := range removed {
+		m.unwatchCopilot(row.Worktree.Path)
+		m.activity.Forget(row.Worktree.Path)
+		if row.Worktree.Path == focused {
+			// Don't leave a different worktree expanded in its place.
+			m.expanded = false
+		}
+	}
+	m.message = refreshSummary(added, removed, len(m.allRows))
+	return cmd
+}
+
+// diffRows returns the rows only in after and the rows only in before, matched
+// by worktree path.
+func diffRows(before, after []Row) (added, removed []Row) {
+	missingFrom := func(rows, other []Row) []Row {
+		paths := make(map[string]bool, len(other))
+		for _, row := range other {
+			paths[row.Worktree.Path] = true
+		}
+		var out []Row
+		for _, row := range rows {
+			if !paths[row.Worktree.Path] {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	return missingFrom(after, before), missingFrom(before, after)
+}
+
+// refreshSummary is the status message after r. It always says something, so a
+// refresh that found no change is not mistaken for a key that did nothing.
+func refreshSummary(added, removed []Row, total int) string {
+	names := func(rows []Row) string {
+		var out []string
+		for _, row := range rows {
+			name := row.Worktree.Branch
+			if name == "" { // detached HEAD
+				name = filepath.Base(row.Worktree.Path)
+			}
+			out = append(out, name)
+		}
+		return strings.Join(out, ", ")
+	}
+	msg := fmt.Sprintf("Refreshed: %d worktrees", total)
+	if total == 1 {
+		msg = "Refreshed: 1 worktree"
+	}
+	if len(added) == 0 && len(removed) == 0 {
+		return msg + ", none added or removed"
+	}
+	if len(removed) > 0 {
+		msg += " · removed " + names(removed)
+	}
+	if len(added) > 0 {
+		msg += " · added " + names(added)
+	}
+	return msg
 }
 
 // refreshAll rediscovers worktrees and repopulates the dashboard. Fast, local

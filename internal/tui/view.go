@@ -250,9 +250,10 @@ func (m *Model) renderExpandedView() string {
 	}
 	tile := m.renderTileAt(row, expW, expH, style, m.selected[row.Worktree.Path], now)
 
-	// The keybinding CTA sits above the tile, left-aligned to it; insert mode
-	// adds the text input below.
-	content := lipgloss.PlaceHorizontal(lipgloss.Width(tile), lipgloss.Left, styleKeysCTA.Render(keysCTA)) + "\n" + tile
+	// The keybinding CTA and refresh button sit above the tile, left-aligned to
+	// it; insert mode adds the text input below.
+	ctas := styleKeysCTA.Render(keysCTA) + " " + styleKeysCTA.Render(refreshCTA)
+	content := lipgloss.PlaceHorizontal(lipgloss.Width(tile), lipgloss.Left, ctas) + "\n" + tile
 	if m.inserting {
 		content += "\n" + strings.TrimRight(m.renderInsertFooter(), "\n")
 	}

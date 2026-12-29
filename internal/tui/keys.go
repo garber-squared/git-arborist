@@ -68,7 +68,7 @@ func keySections() []keySection {
 		}},
 		{title: "Copilot monitor (w)", bindings: copilotLegend(), legend: true},
 		{title: "General", bindings: []keyBinding{
-			{key: "r", desc: "refresh"},
+			{key: "r", desc: "refresh tiles from git worktree list"},
 			{key: "?", desc: "toggle this help"},
 			{key: "q", desc: "quit (also ctrl+c)"},
 		}},
@@ -85,12 +85,20 @@ var (
 // footer's key hints.
 const keysCTA = " ? keybindings "
 
+// refreshCTA is the header's refresh button. Tiles do not follow worktrees
+// added or removed outside arborist, so the way to update them stays in sight.
+const refreshCTA = " r refresh "
+
 var styleKeysCTA = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#000000")).Background(lipgloss.Color("#ffd700"))
 
 // renderTitle lays out the dashboard's title line: the title, then the
-// keybinding CTA right after it.
+// keybinding CTA right after it, then the refresh button when it fits.
 func (m *Model) renderTitle(title string) string {
-	return title + "  " + styleKeysCTA.Render(keysCTA)
+	line := title + "  " + styleKeysCTA.Render(keysCTA)
+	if withRefresh := line + " " + styleKeysCTA.Render(refreshCTA); lipgloss.Width(withRefresh) <= m.width {
+		return withRefresh
+	}
+	return line
 }
 
 // renderSection renders one section as a heading over aligned key/desc rows.
