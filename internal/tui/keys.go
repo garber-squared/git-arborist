@@ -68,7 +68,7 @@ func keySections() []keySection {
 		}},
 		{title: "Copilot monitor (w)", bindings: copilotLegend(), legend: true},
 		{title: "General", bindings: []keyBinding{
-			{key: "r", desc: "refresh tiles from git worktree list"},
+			{key: "r", desc: "refresh, clear deleted worktrees' tiles"},
 			{key: "?", desc: "toggle this help"},
 			{key: "q", desc: "quit (also ctrl+c)"},
 		}},
@@ -85,8 +85,8 @@ var (
 // footer's key hints.
 const keysCTA = " ? keybindings "
 
-// refreshCTA is the header's refresh button. Tiles do not follow worktrees
-// added or removed outside arborist, so the way to update them stays in sight.
+// refreshCTA is the header's refresh button. Tiles of deleted
+// worktrees stay until it is pressed, so it stays in sight.
 const refreshCTA = " r refresh "
 
 var styleKeysCTA = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#000000")).Background(lipgloss.Color("#ffd700"))

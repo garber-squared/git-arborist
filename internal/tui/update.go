@@ -17,7 +17,6 @@ import (
 	"github.com/garber-squared/git-arborist/internal/port"
 	"github.com/garber-squared/git-arborist/internal/pr"
 	"github.com/garber-squared/git-arborist/internal/register"
-	"github.com/garber-squared/git-arborist/internal/review"
 	"github.com/garber-squared/git-arborist/internal/selfupdate"
 	"github.com/garber-squared/git-arborist/internal/tmux"
 	"github.com/garber-squared/git-arborist/internal/watcher"
@@ -41,6 +40,9 @@ type prFetchedMsg struct {
 	issue int
 	// issueOverride reports that issue came from the arborist-issue config.
 	issueOverride bool
+	// keep protects the worktree from teardown if its PR is merged: the lookup
+	// was not asked for by the user (see applyWorktrees).
+	keep bool
 }
 
 // fetchPRCmd looks up the PR for a worktree off the main update loop, along
@@ -153,7 +155,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case refreshMsg:
-		return m, m.refreshAll()
+		return m, m.refreshAll(false)
+
+	case watcher.WorktreesChangedMsg:
+		return m, listWorktreesCmd(m.repoRoot, 0)
+
+	case worktreesListedMsg:
+		return m, m.applyWorktrees(msg)
 
 	case prFetchedMsg:
 		return m, m.applyPR(msg)
@@ -178,6 +186,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case agentTickMsg:
+		m.markGone()
 		m.refreshAgents()
 		// An agent that just left its pane hands the tile to the brief.
 		return m, tea.Batch(m.fetchBriefs(false), agentTickCmd())
@@ -387,6 +396,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.blockedByGone(msg.String()) {
+		return m, nil
+	}
+
 	switch {
 	case msg.String() == "q" || msg.String() == "ctrl+c":
 		m.saveState()
@@ -492,7 +505,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorIdx < len(m.rows) {
 			focused = m.rows[m.cursorIdx].Worktree.Path
 		}
-		cmd := m.refreshAll()
+		cmd := m.refreshAll(true)
 		m.cursorIdx = 0
 		for i, row := range m.rows {
 			if row.Worktree.Path == focused {
@@ -610,7 +623,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case msg.String() == "N":
 		var created, failed, withSetup int
 		for _, row := range m.rows {
-			if row.PaneTarget != "" {
+			if row.PaneTarget != "" || row.Gone {
 				continue
 			}
 			setup := worktree.WindowCommand(row.Worktree, worktree.ModeWork)
@@ -813,12 +826,12 @@ func (m *Model) refreshSentPanes() {
 }
 
 // refresh is the on-demand refresh (r): it reconciles the tiles with the
-// current `git worktree list` and says what changed. Nothing does this by
-// itself, so worktrees added or removed outside arborist show up here.
+// current `git worktree list` and says what changed. It is the only thing that
+// clears the tiles of deleted worktrees (see gone.go).
 func (m *Model) refresh() tea.Cmd {
 	before, focused := m.allRows, m.focusedPath()
 	m.message = ""
-	cmd := m.refreshAll()
+	cmd := m.refreshAll(false)
 	if m.message != "" {
 		return cmd // discovery failed; the tiles are unchanged
 	}
@@ -854,20 +867,22 @@ func diffRows(before, after []Row) (added, removed []Row) {
 	return missingFrom(after, before), missingFrom(before, after)
 }
 
+// rowNames lists rows by branch, or by directory for a detached HEAD.
+func rowNames(rows []Row) string {
+	var out []string
+	for _, row := range rows {
+		name := row.Worktree.Branch
+		if name == "" {
+			name = filepath.Base(row.Worktree.Path)
+		}
+		out = append(out, name)
+	}
+	return strings.Join(out, ", ")
+}
+
 // refreshSummary is the status message after r. It always says something, so a
 // refresh that found no change is not mistaken for a key that did nothing.
 func refreshSummary(added, removed []Row, total int) string {
-	names := func(rows []Row) string {
-		var out []string
-		for _, row := range rows {
-			name := row.Worktree.Branch
-			if name == "" { // detached HEAD
-				name = filepath.Base(row.Worktree.Path)
-			}
-			out = append(out, name)
-		}
-		return strings.Join(out, ", ")
-	}
 	msg := fmt.Sprintf("Refreshed: %d worktrees", total)
 	if total == 1 {
 		msg = "Refreshed: 1 worktree"
@@ -876,10 +891,10 @@ func refreshSummary(added, removed []Row, total int) string {
 		return msg + ", none added or removed"
 	}
 	if len(removed) > 0 {
-		msg += " · removed " + names(removed)
+		msg += " · removed " + rowNames(removed)
 	}
 	if len(added) > 0 {
-		msg += " · added " + names(added)
+		msg += " · added " + rowNames(added)
 	}
 	return msg
 }
@@ -889,30 +904,21 @@ func refreshSummary(added, removed []Row, total int) string {
 // immediately; the network-bound PR lookups run in the background via the
 // returned command, and merged/closed worktrees are pruned when those return
 // (see applyPR).
-func (m *Model) refreshAll() tea.Cmd {
+//
+// keepGone keeps the tiles of worktrees that no longer exist, veiled; without
+// it (r) they are dropped.
+func (m *Model) refreshAll(keepGone bool) tea.Cmd {
 	worktrees, err := worktree.DiscoverAll(m.repoRoot)
 	if err != nil {
 		m.message = fmt.Sprintf("discovery error: %v", err)
 		return nil
 	}
 
-	// Carry over already-known PR data so a refresh doesn't blank the PR
+	// Carry over already-known data so a refresh doesn't blank the PR
 	// badges until the background lookups return.
-	prevPR := make(map[string]*pr.PullRequest, len(m.allRows))
-	prevParent := make(map[string]int, len(m.allRows))
-	prevCopilot := make(map[string]*review.CopilotStatus, len(m.allRows))
 	prevRow := make(map[string]Row, len(m.allRows))
 	for _, row := range m.allRows {
 		prevRow[row.Worktree.Path] = row
-		if row.PR != nil {
-			prevPR[row.Worktree.Path] = row.PR
-		}
-		if row.Copilot != nil {
-			prevCopilot[row.Worktree.Path] = row.Copilot
-		}
-		if row.ParentIssue != 0 {
-			prevParent[row.Worktree.Path] = row.ParentIssue
-		}
 	}
 
 	// One registry read per repository, shared by the rows below: the port is
@@ -932,25 +938,7 @@ func (m *Model) refreshAll() tea.Cmd {
 		wg.Add(1)
 		go func(i int, wt worktree.Worktree) {
 			defer wg.Done()
-			issue, override := localIssue(wt, prevRow[wt.Path].Issue)
-			parent := branchParent(wt)
-			if parent == 0 {
-				parent = prevParent[wt.Path]
-			}
-			allRows[i] = Row{
-				Worktree:      wt,
-				GitStatus:     gitstatus.Get(wt.Path),
-				AgentState:    agent.ReadState(wt.Path),
-				PR:            prevPR[wt.Path],
-				Issue:         issue,
-				IssueOverride: override,
-				ParentIssue:   parent,
-				Copilot:       prevCopilot[wt.Path],
-				Port:          ports[wt.RepoRoot].Port(wt.Path),
-				PRChecked:     prevRow[wt.Path].PRChecked,
-				Brief:         prevRow[wt.Path].Brief,
-				BriefErr:      prevRow[wt.Path].BriefErr,
-			}
+			allRows[i] = loadRow(wt, prevRow[wt.Path], ports[wt.RepoRoot].Port(wt.Path))
 		}(i, wt)
 	}
 	wg.Wait()
@@ -970,14 +958,11 @@ func (m *Model) refreshAll() tea.Cmd {
 		m.register.RecordOpen(row.Worktree.Path, row.Worktree.Branch)
 		// Bookkeeping above tracks every live worktree so close-detection
 		// stays accurate; the scope filter only affects what is displayed.
-		if m.scope == ScopeRoot && row.Worktree.Repo != "" {
-			continue
+		if m.inScope(row.Worktree) {
+			rows = append(rows, row)
 		}
-		if m.scope == ScopeSubmodules && row.Worktree.Repo == "" {
-			continue
-		}
-		rows = append(rows, row)
 	}
+	rows = append(rows, m.goneRows(currentPaths, keepGone)...)
 	m.register.Reconcile(currentPaths)
 	_ = m.register.Save()
 	m.allRows = rows
@@ -1015,7 +1000,7 @@ func (m *Model) refreshAll() tea.Cmd {
 	m.refreshAgents()
 	m.refreshPaneTargets()
 	for _, row := range m.allRows {
-		if row.PaneTarget == "" {
+		if row.PaneTarget == "" && !row.Gone {
 			_ = tmux.NewWindow(row.Worktree.Path, row.Worktree.Branch)
 		}
 	}
@@ -1032,14 +1017,27 @@ func (m *Model) refreshAll() tea.Cmd {
 		w, err := watcher.New(m.sendFn)
 		if err == nil {
 			m.watcher = w
+			var roots []string
+			for _, wt := range worktrees {
+				if wt.IsMain {
+					roots = append(roots, wt.RepoRoot)
+				}
+			}
+			w.WatchRepos(roots)
 			targets := make([]watcher.Target, 0, len(m.allRows))
 			for _, row := range m.allRows {
+				if row.Gone {
+					continue
+				}
 				targets = append(targets, watcher.Target{
 					Path:   row.Worktree.Path,
 					Branch: row.Worktree.Branch,
 				})
 			}
 			w.WatchAll(targets)
+			// Catch a worktree added after the listing above but before the
+			// watch was in place.
+			cmds = append(cmds, listWorktreesCmd(m.repoRoot, 0))
 		}
 	}
 
@@ -1048,14 +1046,16 @@ func (m *Model) refreshAll() tea.Cmd {
 
 // applyPR records a background PR lookup on the matching tile. A merged PR
 // means the branch is done: its tmux window, containers, and worktree are
-// torn down and the tile removed. A PR closed without merging is left alone —
-// the work usually still lives on the branch.
+// torn down; the tile stays, veiled, until r clears it. A PR closed without
+// merging is left alone — the work usually still lives on the branch.
 //
 // An open PR whose Copilot review has not been polled yet (or whose PR number
 // changed) is polled now rather than at the next 60s tick.
 func (m *Model) applyPR(msg prFetchedMsg) tea.Cmd {
 	wt, p := msg.wt, msg.pr
-	if p != nil && p.State == "MERGED" {
+	if p != nil && p.State == "MERGED" && msg.keep {
+		m.announce(fmt.Sprintf("PR #%d of '%s' is already merged: the next refresh (r) will delete this worktree", p.Number, wt.Branch))
+	} else if p != nil && p.State == "MERGED" {
 		var st *agent.State
 		for i := range m.allRows {
 			if m.allRows[i].Worktree.Path == wt.Path {
@@ -1074,11 +1074,19 @@ func (m *Model) applyPR(msg prFetchedMsg) tea.Cmd {
 		_ = port.Load(wt.RepoRoot).Release(wt.Path)
 		m.register.RecordClose(wt.Path, wt.Branch, register.ReasonMerged)
 		_ = m.register.Save()
-		m.removeRowByPath(wt.Path)
+		for i := range m.allRows {
+			if m.allRows[i].Worktree.Path == wt.Path {
+				m.allRows[i].PR = p // the veil says why it was deleted
+			}
+		}
+		m.markGone()
 		return nil
 	}
 	for i := range m.allRows {
 		row := &m.allRows[i]
+		if row.Gone {
+			continue // looked up from a directory that no longer exists
+		}
 		if row.Worktree.Path == wt.Path {
 			if row.PR == nil || p == nil || row.PR.Number != p.Number {
 				row.Copilot = nil
@@ -1109,6 +1117,7 @@ func (m *Model) removeRowByPath(path string) {
 		if m.allRows[i].Worktree.Path == path {
 			m.allRows = append(m.allRows[:i], m.allRows[i+1:]...)
 			delete(m.selected, path)
+			delete(m.gone, path)
 			m.unwatchCopilot(path)
 			m.activity.Forget(path)
 			m.applyFilter()
@@ -1207,6 +1216,10 @@ func (m *Model) refreshPaneContent() {
 // worktree's data and notes the activity that drives the flashing border and the
 // active-only filter.
 func (m *Model) recordChange(msg watcher.FileChangedMsg) {
+	if worktree.Gone(msg.WorktreePath) {
+		m.markGone()
+		return
+	}
 	at := msg.At
 	if at.IsZero() {
 		at = time.Now()
@@ -1280,6 +1293,10 @@ func (m *Model) deleteRow(force bool) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	row := m.rows[m.cursorIdx]
+	if row.Gone { // deleted elsewhere while the confirmation was up
+		m.message = goneMessage(row)
+		return m, nil
+	}
 
 	remove := worktree.Remove
 	if force {
@@ -1307,5 +1324,7 @@ func (m *Model) deleteRow(force bool) (tea.Model, tea.Cmd) {
 	m.register.RecordClose(row.Worktree.Path, row.Worktree.Branch, register.ReasonDeleted)
 	_ = m.register.Save()
 	m.message = fmt.Sprintf("Deleted worktree '%s'", row.Worktree.Branch)
-	return m, m.refreshAll()
+	// Deleted on request, so its tile goes too, unlike one deleted elsewhere.
+	m.removeRowByPath(row.Worktree.Path)
+	return m, m.refreshAll(true)
 }

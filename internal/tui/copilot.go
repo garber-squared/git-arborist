@@ -63,7 +63,7 @@ func pollCopilotCmd(path string, pr int) tea.Cmd {
 func (m *Model) pollAllCopilot() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, row := range m.allRows {
-		if m.copilotWatch[row.Worktree.Path] && prOpen(row) {
+		if m.copilotWatch[row.Worktree.Path] && prOpen(row) && !row.Gone {
 			cmds = append(cmds, pollCopilotCmd(row.Worktree.Path, row.PR.Number))
 		}
 	}
@@ -186,7 +186,14 @@ func unansweredText(n int) string {
 // otherwise go stale. A worktree with no open PR can be watched: it is polled
 // as soon as one is found (see applyPR).
 func (m *Model) toggleCopilotWatch(auto bool) tea.Cmd {
-	targets := m.insertTargets()
+	var targets []Row
+	for _, row := range m.insertTargets() {
+		if row.Gone {
+			m.message = goneMessage(row)
+			continue
+		}
+		targets = append(targets, row)
+	}
 	if len(targets) == 0 {
 		return nil
 	}

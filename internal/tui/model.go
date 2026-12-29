@@ -58,6 +58,10 @@ type Row struct {
 	PaneContent    string // captured pane text
 	Port           int    // dev port assigned to this worktree, 0 if none
 
+	// Gone reports that the worktree has been deleted while its tile is still
+	// on screen. The tile stays, veiled, until r clears it (see gone.go).
+	Gone bool
+
 	// Issue is the GitHub issue this worktree is for, 0 when none (or not
 	// known yet): see worktreeIssue in family.go.
 	Issue int
@@ -100,8 +104,11 @@ type Model struct {
 	// refreshers write to. rows is what the grid draws: allRows after the
 	// active-only filter, so cursorIdx and the layout only ever see tiles that
 	// are on screen.
-	allRows    []Row
-	rows       []Row
+	allRows []Row
+	rows    []Row
+	// gone holds the tiles of deleted worktrees by path, whatever the scope, so
+	// that rebuilding allRows does not lose them. Only r (or d) drops them.
+	gone       map[string]Row
 	cursorIdx  int
 	repoRoot   string
 	watcher    *watcher.Watcher
@@ -214,6 +221,7 @@ func NewModel(repoRoot, focusPath string) Model {
 		histSel:       -1,
 		histFile:      histFile,
 		selected:      make(map[string]bool),
+		gone:          make(map[string]Row),
 	}
 }
 

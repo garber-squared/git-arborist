@@ -12,6 +12,10 @@ import (
 // window — a worktree you are working in should not drop out of sight during a
 // pause between keystrokes.
 func (m *Model) rowActive(row Row, now time.Time) bool {
+	// A deleted worktree's tile stays until r clears it.
+	if row.Gone {
+		return true
+	}
 	// A worktree with an agent in its pane is never hidden, even when the agent
 	// is waiting rather than working: an agent holding a question is precisely
 	// the tile the user needs to be able to find.
@@ -34,6 +38,9 @@ func (m *Model) rowActive(row Row, now time.Time) bool {
 // coloured agent name, whereas a write that happened a second ago leaves no
 // other trace on the tile.
 func (m *Model) recentActivity(row Row, now time.Time) (activity.Event, bool) {
+	if row.Gone {
+		return activity.Event{}, false // deleting its files is not work
+	}
 	return m.activity.Recent(row.Worktree.Path, now, activity.Window)
 }
 

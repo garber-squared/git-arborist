@@ -79,7 +79,7 @@ func (m *Model) fetchBriefs(stale bool) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, row := range m.allRows {
 		path := row.Worktree.Path
-		if !showsBrief(row) || !row.PRChecked || m.briefInFlight[path] {
+		if row.Gone || !showsBrief(row) || !row.PRChecked || m.briefInFlight[path] {
 			continue
 		}
 		want := briefPR(row)

@@ -465,7 +465,7 @@ func (m *Model) applyCreated(msg worktreeCreatedMsg) tea.Cmd {
 	// this the new tile would be hidden the moment it appears whenever the
 	// active-only filter is on.
 	m.activity.Record(msg.wt.Path, activity.KindFile, time.Now())
-	cmd := m.refreshAll()
+	cmd := m.refreshAll(true)
 	found := false
 	for i, row := range m.rows {
 		if row.Worktree.Path == msg.wt.Path {

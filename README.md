@@ -79,7 +79,7 @@ make dashboard
 | `m` | Cycle view (all / masters / masters + stand-alone / masters + slaves / slaves / stand-alone) — see [Master and slave worktrees](#master-and-slave-worktrees) |
 | `d` | Delete worktree (with confirmation) |
 | `s` | Cycle scope (all / root / submodules) |
-| `r` | Refresh: sync the tiles with `git worktree list` and reload all data, reporting what was added or removed |
+| `r` | Refresh: clear the tiles of deleted worktrees, sync the tiles with `git worktree list` and reload all data, reporting what was added or removed |
 | `q` / `Ctrl+C` | Quit |
 
 Selection is remembered per worktree, so it survives refreshes and cursor
@@ -353,7 +353,9 @@ internal/
   watcher/                     fsnotify file watcher for live updates
 ```
 
-File changes (`.git/` and `.sideby/agent/`) trigger targeted row refreshes. Worktrees added or removed outside arborist are not picked up on their own: press `r` (the `r refresh` button in the title line) to sync the tiles with `git worktree list` and reload everything.
+File changes (`.git/` and `.sideby/agent/`) trigger targeted row refreshes. A worktree added outside arborist gets a tile by itself, without a tmux window (`n` opens one).
+
+A deleted worktree's tile is never removed by itself: it is greyed out with a `WORKTREE DELETED` banner until you press `r` (the `r refresh` button in the title line), which syncs the tiles with `git worktree list` and reloads everything. The same goes for a worktree arborist deletes because its PR was merged. Deleting with `d` removes the tile at once.
 
 ## Study plan
 

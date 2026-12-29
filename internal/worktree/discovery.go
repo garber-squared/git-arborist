@@ -23,6 +23,16 @@ type Worktree struct {
 	// (the first entry returned by `git worktree list`). Main worktrees are
 	// the repo root / submodule git dir and are not feature worktrees.
 	IsMain bool
+	// Initializing reports that `git worktree add` is still setting this
+	// worktree up: git holds a lock with that reason until the checkout is done.
+	Initializing bool
+}
+
+// Gone reports whether a linked worktree's directory has been deleted. The
+// test is git's own for a prunable worktree: its .git file does not exist.
+func Gone(path string) bool {
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Discover returns all worktrees for the repository at repoRoot.
@@ -35,7 +45,19 @@ func Discover(repoRoot string) ([]Worktree, error) {
 // with its owning Repo/RepoRoot and whether it is the main worktree. Stale
 // entries are pruned for each repository before listing.
 func DiscoverAll(repoRoot string) ([]Worktree, error) {
-	Prune(repoRoot)
+	return listAll(repoRoot, true)
+}
+
+// ListAll is DiscoverAll without the pruning: it only reads, so it is safe to
+// run unprompted.
+func ListAll(repoRoot string) ([]Worktree, error) {
+	return listAll(repoRoot, false)
+}
+
+func listAll(repoRoot string, prune bool) ([]Worktree, error) {
+	if prune {
+		Prune(repoRoot)
+	}
 	all, err := discoverRepo(repoRoot, "")
 	if err != nil {
 		return nil, err
@@ -46,7 +68,9 @@ func DiscoverAll(repoRoot string) ([]Worktree, error) {
 		if info, statErr := os.Stat(subRoot); statErr != nil || !info.IsDir() {
 			continue // submodule not initialized / not checked out
 		}
-		Prune(subRoot)
+		if prune {
+			Prune(subRoot)
+		}
 		subWts, err := discoverRepo(subRoot, sub)
 		if err != nil {
 			continue // not a git repo (uninitialized submodule)
@@ -142,6 +166,8 @@ func parsePorcelain(raw string) []Worktree {
 			// names a branch git (or the create picker) can resolve.
 			ref := strings.TrimPrefix(line, "branch ")
 			current.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		case line == "locked initializing":
+			current.Initializing = true
 		case line == "":
 			if current.Path != "" {
 				worktrees = append(worktrees, current)

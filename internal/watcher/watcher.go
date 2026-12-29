@@ -74,6 +74,14 @@ type FileChangedMsg struct {
 	At           time.Time
 }
 
+// WorktreesChangedMsg is sent when a worktree was added to or removed from a
+// watched repository. It does not say which: the receiver lists them.
+type WorktreesChangedMsg struct{}
+
+// worktreesSettle is how long after the last change to a repository's worktree
+// list the message is sent, so one git command produces one message.
+const worktreesSettle = 300 * time.Millisecond
+
 // Target is a worktree to watch. Branch is needed because a push updates
 // refs/remotes/<remote>/<branch> in the repository's common git directory,
 // which every worktree shares: the branch name is what attributes it back to
@@ -96,6 +104,9 @@ type Watcher struct {
 	byBranch  map[string]string    // refKey(common dir, branch) → worktree path
 	lastFile  map[string]time.Time // worktree path and kind → last debounced message
 
+	adminDirs map[string]bool // <common git dir>/worktrees of each watched repository
+	settle    *time.Timer     // pending WorktreesChangedMsg
+
 	claudeRoot        string            // Claude Code's projects directory, "" when unknown
 	claudeRootWatched bool              // whether claudeRoot itself is watched
 	claudeDirs        map[string]string // claudeKey of a project directory → worktree path
@@ -114,6 +125,8 @@ func New(sendFn func(tea.Msg)) (*Watcher, error) {
 		logDirs:  make(map[string]string),
 		byBranch: make(map[string]string),
 		lastFile: make(map[string]time.Time),
+
+		adminDirs: make(map[string]bool),
 
 		claudeRoot: claudeProjectsDir(),
 		claudeDirs: make(map[string]string),
@@ -152,6 +165,54 @@ func (w *Watcher) WatchAll(targets []Target) {
 	for _, p := range paths {
 		w.addTree(p)
 	}
+}
+
+// WatchRepos reports worktrees being added to or removed from the repositories
+// checked out at the given roots. Git keeps one directory per linked worktree
+// in <common git dir>/worktrees. That directory itself comes with the first
+// worktree and goes with the last, so its parent is watched too.
+func (w *Watcher) WatchRepos(roots []string) {
+	for _, root := range roots {
+		gitDir, commonDir := gitDirs(root)
+		if commonDir == "" {
+			commonDir = gitDir // a submodule's checkout
+		}
+		if commonDir == "" {
+			continue
+		}
+		admin := filepath.Join(commonDir, "worktrees")
+		w.mu.Lock()
+		w.adminDirs[admin] = true
+		w.mu.Unlock()
+		w.addDir(commonDir)
+		if dirExists(admin) {
+			w.addDir(admin)
+		}
+	}
+}
+
+// noteWorktrees schedules a WorktreesChangedMsg when the event adds or removes
+// a repository's worktree.
+func (w *Watcher) noteWorktrees(event fsnotify.Event) {
+	if event.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) == 0 {
+		return
+	}
+	w.mu.Lock()
+	isAdmin := w.adminDirs[event.Name]
+	inAdmin := w.adminDirs[filepath.Dir(event.Name)]
+	w.mu.Unlock()
+	if !isAdmin && !inAdmin {
+		return
+	}
+	if isAdmin && event.Op&fsnotify.Create != 0 {
+		w.addDir(event.Name)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.settle != nil {
+		w.settle.Stop()
+	}
+	w.settle = time.AfterFunc(worktreesSettle, func() { w.sendFn(WorktreesChangedMsg{}) })
 }
 
 // WatchWorktree watches a worktree by path alone. Pushes cannot be attributed
@@ -340,6 +401,8 @@ func (w *Watcher) handle(event fsnotify.Event) {
 	if event.Op&interesting == 0 {
 		return
 	}
+
+	w.noteWorktrees(event)
 
 	// A directory created inside a watched tree needs a watch of its own, or
 	// everything written inside it goes unseen.

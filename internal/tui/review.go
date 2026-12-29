@@ -58,7 +58,7 @@ func (m *Model) sendReviewCommentsFor(row Row, toParent bool) tea.Cmd {
 			if m.family[sub.Worktree.Path].ParentPath != row.Worktree.Path {
 				continue
 			}
-			if sub.PR == nil {
+			if sub.PR == nil || sub.Gone {
 				missing++
 				continue
 			}
